@@ -1,6 +1,6 @@
-# ponyta_provit.py
+# ponyta_provit_v3.py
 #
-# Ponyta Provit — Reproductor Multimedia Avanzado (v2.0)
+# Ponyta Provit — Reproductor Multimedia Avanzado (v3.0)
 # Quimera Studios
 #
 # Requiere:
@@ -8,23 +8,31 @@
 
 import sys
 import os
-from PySide6.QtCore import Qt, QUrl, QTimer
+import json
+from PySide6.QtCore import Qt, QUrl, QTimer, QFileInfo
 from PySide6.QtGui import QColor, QFont, QPixmap, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
     QFrame, QLabel, QPushButton, QSlider, QFileDialog, QStackedLayout,
-    QListWidget, QSplitter, QMenuBar, QMenu, QMessageBox
+    QListWidget, QSplitter, QMenuBar, QMenu, QMessageBox, QDialog, QFormLayout
 )
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 
 
 # ==============================================================================
-# ESTILO VISUAL PROFESIONAL (TEMA OSCURO INDUSTRIAL / VOYAGER)
+# CONFIGURACIÓN Y ARCHIVOS DE PERSISTENCIA
+# ==============================================================================
+PLAYLIST_FILE = "playlist.json"
+HISTORY_FILE = "history.json"
+
+
+# ==============================================================================
+# ESTILO VISUAL PROFESIONAL (TEMA OSCURO INDUSTRIAL V3)
 # ==============================================================================
 PONYTA_THEME = """
     QMainWindow, QWidget {
-        background-color: #141416;
+        background-color: #121214;
         color: #e4e4e7;
         font-family: 'Segoe UI', -apple-system, sans-serif;
         font-size: 11px;
@@ -86,7 +94,7 @@ PONYTA_THEME = """
         font-weight: bold;
     }
     QListWidget {
-        background-color: #121214;
+        background-color: #09090b;
         color: #d4d4d8;
         border: 1px solid #27272a;
         border-radius: 4px;
@@ -119,13 +127,16 @@ PONYTA_THEME = """
 
 
 # ==============================================================================
-# VENTANA PRINCIPAL: PONYTA PROVIT V2.0
+# VENTANA PRINCIPAL: PONYTA PROVIT V3.0
 # ==============================================================================
 class PonytaProbitWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Ponyta Provit — Media Suite Avanzada")
-        self.resize(1300, 800)
+        self.setWindowTitle("Ponyta Provit v3.0 — Media Suite Definitiva")
+        self.resize(1350, 820)
+
+        # Habilitar soporte de Arrastrar y Soltar (Drag & Drop)
+        self.setAcceptDrops(True)
 
         # Motor multimedia
         self.media_player = QMediaPlayer()
@@ -135,10 +146,14 @@ class PonytaProbitWindow(QMainWindow):
         self.playlist_items = []
         self.current_index = -1
         self.is_duration_dragging = False
+        self.history_data = {}
 
         self.init_ui()
         self.setup_menu_bar()
         self.setup_connections()
+        
+        # Cargar datos persistentes previos
+        self.load_persistence_data()
 
     def init_ui(self):
         self.setStyleSheet(PONYTA_THEME)
@@ -149,10 +164,9 @@ class PonytaProbitWindow(QMainWindow):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # Contenedor principal con Splitter (Panel Lateral + Reproductor)
         splitter = QSplitter(Qt.Horizontal)
 
-        # 1. PANEL LATERAL (Biblioteca y Playlist)
+        # 1. PANEL LATERAL (Playlist Persistente)
         sidebar = QFrame()
         sidebar.setObjectName("SidebarFrame")
         sidebar_layout = QVBoxLayout(sidebar)
@@ -175,7 +189,7 @@ class PonytaProbitWindow(QMainWindow):
 
         splitter.addWidget(sidebar)
 
-        # 2. PANTALLA CENTRAL (Monitor de Video / Imágenes / Audio)
+        # 2. PANTALLA CENTRAL (Monitor Video / Imágenes / Audio)
         center_container = QWidget()
         center_layout = QVBoxLayout(center_container)
         center_layout.setContentsMargins(0, 0, 0, 0)
@@ -195,7 +209,7 @@ class PonytaProbitWindow(QMainWindow):
         self.media_stack.addWidget(self.image_label)
 
         # Pantalla de inicio / Audio
-        self.audio_splash = QLabel("🐴 <b>Ponyta Provit</b> — Listo para Reproducir 🎶")
+        self.audio_splash = QLabel("🐴 <b>Ponyta Provit v3.0</b> — Arrastra archivos aquí o usa Archivo 🎶")
         self.audio_splash.setAlignment(Qt.AlignCenter)
         self.audio_splash.setStyleSheet("background-color: #09090b; color: #a1a1aa; font-size: 15px;")
         self.media_stack.addWidget(self.audio_splash)
@@ -203,7 +217,7 @@ class PonytaProbitWindow(QMainWindow):
         center_layout.addLayout(self.media_stack)
         splitter.addWidget(center_container)
 
-        splitter.setSizes([320, 980])
+        splitter.setSizes([330, 1020])
         main_layout.addWidget(splitter, stretch=1)
 
         # 3. BARRA INFERIOR DE CONTROL Y TIMELINE
@@ -213,7 +227,7 @@ class PonytaProbitWindow(QMainWindow):
         control_layout.setContentsMargins(15, 8, 15, 10)
         control_layout.setSpacing(6)
 
-        # Línea de tiempo interactiva
+        # Línea de tiempo interactiva (Scrub bar)
         timeline_layout = QHBoxLayout()
         self.lbl_current_time = QLabel("00:00")
         
@@ -230,7 +244,7 @@ class PonytaProbitWindow(QMainWindow):
         timeline_layout.addWidget(self.lbl_total_time)
         control_layout.addLayout(timeline_layout)
 
-        # Botones de Reproducción y Volumen
+        # Botones de Control y Volumen
         buttons_layout = QHBoxLayout()
         buttons_layout.addStretch()
 
@@ -257,7 +271,7 @@ class PonytaProbitWindow(QMainWindow):
 
         buttons_layout.addStretch()
 
-        # Control de Volumen
+        # Control de Volumen Master
         vol_layout = QHBoxLayout()
         vol_layout.addWidget(QLabel("🔊"))
         self.vol_slider = QSlider(Qt.Horizontal)
@@ -271,7 +285,7 @@ class PonytaProbitWindow(QMainWindow):
         control_layout.addLayout(buttons_layout)
 
         main_layout.addWidget(control_bar)
-        self.statusBar().showMessage("Ponyta Provit inicializado correctamente.")
+        self.statusBar().showMessage("Ponyta Provit v3.0 listo. Arrastre archivos multimedia al reproductor.")
 
     def setup_menu_bar(self):
         menubar = self.menuBar()
@@ -281,6 +295,11 @@ class PonytaProbitWindow(QMainWindow):
         open_action = file_menu.addAction("Abrir Archivo...")
         open_action.setShortcut(QKeySequence("Ctrl+O"))
         open_action.triggered.connect(self.open_media_file)
+        
+        info_action = file_menu.addAction("Información Multimedia...")
+        info_action.setShortcut(QKeySequence("Ctrl+I"))
+        info_action.triggered.connect(self.show_media_info)
+
         file_menu.addSeparator()
         exit_action = file_menu.addAction("Salir")
         exit_action.triggered.connect(self.close)
@@ -290,6 +309,12 @@ class PonytaProbitWindow(QMainWindow):
         play_action = playback_menu.addAction("Reproducir / Pausar")
         play_action.setShortcut(QKeySequence(Qt.Key_Space))
         play_action.triggered.connect(self.toggle_play_pause)
+
+        # Submenú Velocidad (Novedad v3.0)
+        speed_menu = playback_menu.addMenu("Velocidad de reproducción")
+        for rate in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]:
+            action = speed_menu.addAction(f"{rate}x")
+            action.triggered.connect(lambda checked=False, r=rate: self.set_playback_speed(r))
 
         # Menú Vídeo
         video_menu = menubar.addMenu("Vídeo")
@@ -306,7 +331,7 @@ class PonytaProbitWindow(QMainWindow):
         # Menú Ayuda
         help_menu = menubar.addMenu("Ayuda")
         about_action = help_menu.addAction("Acerca de Ponyta Provit")
-        about_action.triggered.connect(lambda: QMessageBox.information(self, "Acerca de", "Ponyta Provit v2.0\nEl reproductor multimedia definitivo."))
+        about_action.triggered.connect(lambda: QMessageBox.information(self, "Acerca de", "Ponyta Provit v3.0\nPlataforma multimedia avanzada con soporte de persistencia y arrastrar/soltar."))
 
     def setup_connections(self):
         self.media_player.positionChanged.connect(self.update_position)
@@ -314,18 +339,36 @@ class PonytaProbitWindow(QMainWindow):
         self.media_player.playbackStateChanged.connect(self.update_play_button_state)
         self.media_player.mediaStatusChanged.connect(self.handle_media_status)
 
+    # --- DRAG AND DROP (Arrastrar y Soltar) ---
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            file_path = url.toLocalFile()
+            if file_path and file_path not in self.playlist_items:
+                self.playlist_items.append(file_path)
+                self.playlist_widget.addItem(os.path.basename(file_path))
+        
+        if self.current_index == -1 and self.playlist_items:
+            self.play_playlist_index(0)
+        self.save_persistence_data()
+
     def open_media_file(self):
         files, _ = QFileDialog.getOpenFileNames(
             self, "Abrir Archivos Multimedia", "",
-            "Archivos Multimedia (*.mp4 *.mkv *.avi *.mov *.mp3 *.wav *.flac *.aac *.png *.jpg *.jpeg)"
+            "Todos los archivos multimedia (*.mp4 *.mkv *.avi *.mov *.m4v *.ts *.mp3 *.wav *.flac *.aac *.ogg *.png *.jpg *.jpeg)"
         )
         if files:
             for f in files:
-                self.playlist_items.append(f)
-                self.playlist_widget.addItem(os.path.basename(f))
+                if f not in self.playlist_items:
+                    self.playlist_items.append(f)
+                    self.playlist_widget.addItem(os.path.basename(f))
             
             if self.current_index == -1:
                 self.play_playlist_index(0)
+            self.save_persistence_data()
 
     def play_playlist_index(self, index):
         if 0 <= index < len(self.playlist_items):
@@ -351,17 +394,24 @@ class PonytaProbitWindow(QMainWindow):
             self.lbl_current_time.setText("00:00")
             self.lbl_total_time.setText("00:00")
             self.time_slider.setValue(0)
-            self.statusBar().showMessage(f"Imagen: {os.path.basename(path)}")
-        elif is_audio:
-            self.media_stack.setCurrentIndex(2)
-            self.media_player.setSource(QUrl.fromLocalFile(path))
-            self.media_player.play()
-            self.statusBar().showMessage(f"Audio: {os.path.basename(path)}")
+            self.statusBar().showMessage(f"Imagen activa: {os.path.basename(path)}")
         else:
-            self.media_stack.setCurrentIndex(0)
+            if is_audio:
+                self.media_stack.setCurrentIndex(2)
+                self.statusBar().showMessage(f"Audio activo: {os.path.basename(path)}")
+            else:
+                self.media_stack.setCurrentIndex(0)
+                self.statusBar().showMessage(f"Vídeo activo: {os.path.basename(path)}")
+
             self.media_player.setSource(QUrl.fromLocalFile(path))
+            
+            # Reanudar posición anterior si existe en el historial
+            if path in self.history_data and self.history_data[path] > 0:
+                saved_pos = self.history_data[path]
+                self.media_player.setPosition(saved_pos)
+                self.statusBar().showMessage(f"Reanudando desde posición guardada: {self.format_time(saved_pos)}")
+
             self.media_player.play()
-            self.statusBar().showMessage(f"Video: {os.path.basename(path)}")
 
     def toggle_play_pause(self):
         if self.media_player.playbackState() == QMediaPlayer.PlayingState:
@@ -378,6 +428,10 @@ class PonytaProbitWindow(QMainWindow):
     def skip_time(self, ms):
         new_pos = max(0, min(self.media_player.duration(), self.media_player.position() + ms))
         self.media_player.setPosition(new_pos)
+
+    def set_playback_speed(self, rate):
+        self.media_player.setPlaybackRate(rate)
+        self.statusBar().showMessage(f"Velocidad de reproducción ajustada a: {rate}x")
 
     def play_next(self):
         if self.playlist_items:
@@ -399,6 +453,7 @@ class PonytaProbitWindow(QMainWindow):
         self.media_player.stop()
         self.media_stack.setCurrentIndex(2)
         self.current_index = -1
+        self.save_persistence_data()
         self.statusBar().showMessage("Lista de reproducción limpiada.")
 
     def toggle_fullscreen(self):
@@ -424,6 +479,11 @@ class PonytaProbitWindow(QMainWindow):
             if duration > 0:
                 self.time_slider.setValue(int((position / duration) * 1000))
             self.lbl_current_time.setText(self.format_time(position))
+            
+            # Guardar en historial la posición actual si hay archivo reproduciéndose
+            if 0 <= self.current_index < len(self.playlist_items):
+                current_path = self.playlist_items[self.current_index]
+                self.history_data[current_path] = position
 
     def update_duration(self, duration):
         self.lbl_total_time.setText(self.format_time(duration))
@@ -447,6 +507,60 @@ class PonytaProbitWindow(QMainWindow):
         mins = sec // 60
         secs = sec % 60
         return f"{mins:02d}:{secs:02d}"
+
+    def show_media_info(self):
+        """Muestra una ventana emergente con las propiedades técnicas del archivo actual."""
+        if 0 <= self.current_index < len(self.playlist_items):
+            path = self.playlist_items[self.current_index]
+            file_info = QFileInfo(path)
+            
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Información Multimedia")
+            dialog.resize(450, 300)
+            
+            layout = QFormLayout(dialog)
+            layout.addRow("<b>Nombre del archivo:</b>", QLabel(file_info.fileName()))
+            layout.addRow("<b>Ruta completa:</b>", QLabel(file_info.absoluteFilePath()))
+            layout.addRow("<b>Tamaño:</b>", QLabel(f"{file_info.size() / (1024*1024):.2f} MB"))
+            layout.addRow("<b>Duración:</b>", QLabel(self.lbl_total_time.text()))
+            layout.addRow("<b>Velocidad actual:</b>", QLabel(f"{self.media_player.playbackRate()}x"))
+            
+            btn_close = QPushButton("Cerrar")
+            btn_close.clicked.connect(dialog.accept)
+            layout.addRow(btn_close)
+            
+            dialog.exec()
+        else:
+            QMessageBox.warning(self, "Aviso", "No hay ningún archivo multimedia activo para mostrar información.")
+
+    # --- PERSISTENCIA (Guardar y Cargar Playlist e Historial en JSON) ---
+    def save_persistence_data(self):
+        try:
+            with open(PLAYLIST_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.playlist_items, f, indent=4)
+            with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.history_data, f, indent=4)
+        except Exception as e:
+            print(f"Error al guardar persistencia: {e}")
+
+    def load_persistence_data(self):
+        try:
+            if os.path.exists(PLAYLIST_FILE):
+                with open(PLAYLIST_FILE, "r", encoding="utf-8") as f:
+                    items = json.load(f)
+                    for path in items:
+                        if os.path.exists(path):
+                            self.playlist_items.append(path)
+                            self.playlist_widget.addItem(os.path.basename(path))
+            if os.path.exists(HISTORY_FILE):
+                with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                    self.history_data = json.load(f)
+        except Exception as e:
+            print(f"Error al cargar persistencia: {e}")
+
+    def closeEvent(self, event):
+        self.save_persistence_data()
+        event.accept()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_F:
