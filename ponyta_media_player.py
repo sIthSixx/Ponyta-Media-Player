@@ -15,7 +15,7 @@ import random
 from PySide6.QtCore import Qt, QUrl, QTimer, QFileInfo, QRect, QPoint, QSize, QPropertyAnimation, QEvent
 from PySide6.QtGui import QColor, QFont, QPixmap, QKeySequence, QImage, QIcon, QCursor
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QFrame, QLabel, QPushButton, QSlider, QFileDialog, QStackedLayout,
     QListWidget, QSplitter, QMenuBar, QMenu, QMessageBox, QDialog, QFormLayout,
     QTabWidget, QCheckBox, QComboBox, QLineEdit
@@ -23,23 +23,30 @@ from PySide6.QtWidgets import (
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 
+import os
 
 # ==============================================================================
-# CONFIGURACIÓN DE LOGS Y ARCHIVOS DE PERSISTENCIA
+# CONFIGURACIÓN DE LOGS Y ARCHIVOS DE PERSISTENCIA (Rutas Seguras en AppData)
 # ==============================================================================
+app_data_dir = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'QuimeraStudio', 'PonytaMediaPlayer')
+os.makedirs(app_data_dir, exist_ok=True)
+
+# Configurar el logging en la ruta segura
+log_path = os.path.join(app_data_dir, 'ponyta.log')
 logging.basicConfig(
-    filename='ponyta.log',
+    filename=log_path,
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(message)s',
     encoding='utf-8'
 )
 
-PLAYLIST_FILE = "ponyta_playlist_v1.json"
-HISTORY_FILE = "ponyta_history_v1.json"
-BOOKMARKS_FILE = "ponyta_bookmarks_v1.json"
-FAVORITES_FILE = "ponyta_favorites_v1.json"
-RECENTS_FILE = "ponyta_recents_v1.json"
-SETTINGS_FILE = "settings.json"
+# Archivos de persistencia protegidos en AppData del usuario
+PLAYLIST_FILE = os.path.join(app_data_dir, "ponyta_playlist_v1.json")
+HISTORY_FILE = os.path.join(app_data_dir, "ponyta_history_v1.json")
+BOOKMARKS_FILE = os.path.join(app_data_dir, "ponyta_bookmarks_v1.json")
+FAVORITES_FILE = os.path.join(app_data_dir, "ponyta_favorites_v1.json")
+RECENTS_FILE = os.path.join(app_data_dir, "ponyta_recents_v1.json")
+SETTINGS_FILE = os.path.join(app_data_dir, "settings.json")
 
 
 # ==============================================================================
@@ -56,6 +63,7 @@ def parse_time_to_ms(time_str):
         return (hours * 3600 + minutes * 60 + seconds) * 1000 + milliseconds
     except Exception:
         return 0
+
 
 def load_srt_file(file_path):
     subtitles = []
@@ -101,7 +109,7 @@ class SettingsDialog(QDialog):
         self.folder_input = QLineEdit(self.settings.get("capture_folder", "Screenshots"))
         btn_browse = QPushButton("Explorar...")
         btn_browse.clicked.connect(self.browse_folder)
-        
+
         folder_layout = QHBoxLayout()
         folder_layout.addWidget(self.folder_input)
         folder_layout.addWidget(btn_browse)
@@ -123,7 +131,7 @@ class SettingsDialog(QDialog):
         btn_cancel.clicked.connect(self.reject)
         btn_box.addWidget(btn_save)
         btn_box.addWidget(btn_cancel)
-        
+
         layout.addRow(btn_box)
 
     def browse_folder(self):
@@ -266,13 +274,18 @@ QUIMERA_STABLE_THEME = """
 class PonytaProbitStableWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+
         self.setWindowTitle("Ponyta Provit v1.0 Stable — Quimera Studio Media Suite")
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
+        # Configuración del icono de la aplicación (Barra de tareas y ventana)
+        icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ppp.ico")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
 
         # Cargar ajustes y estado previo
         self.load_settings()
-        
+
         # Geometría de ventana previa si existe
         geom = self.app_settings.get("window_geometry", None)
         if geom:
@@ -296,14 +309,14 @@ class PonytaProbitStableWindow(QMainWindow):
         self.subtitles = []
         self.is_muted = False
         self.previous_volume = self.audio_output.volume()
-        
+
         # Modos de reproducción avanzados
-        self.playback_mode = "Normal" 
+        self.playback_mode = "Normal"
 
         self.init_ui()
         self.setup_menu_bar()
         self.setup_connections()
-        
+
         self.load_persistence_data()
 
         # Timer para auto-ocultar paneles en pantalla completa
@@ -312,6 +325,20 @@ class PonytaProbitStableWindow(QMainWindow):
         self.fullscreen_hide_timer.timeout.connect(self.hide_fullscreen_panels)
 
         logging.info("Ponyta Provit v1.0 Stable iniciado correctamente.")
+
+        # Apertura automática por doble clic en Windows
+        if len(sys.argv) > 1:
+            initial_file = sys.argv[1]
+            if os.path.exists(initial_file):
+                self.playlist_items.append(initial_file)
+                self.playlist_widget.addItem(os.path.basename(initial_file))
+                self.current_index = len(self.playlist_items) - 1
+                self.playlist_widget.setCurrentRow(self.current_index)
+                self.media_player.setSource(QUrl.fromLocalFile(initial_file))
+                self.media_player.play()
+                self.btn_play_pause.setText("⏸ Pausa")
+                file_info = QFileInfo(initial_file)
+                self.setWindowTitle(f"Ponyta Provit v1.0 Stable — {file_info.fileName()}")
 
     def load_settings(self):
         self.app_settings = {
@@ -353,7 +380,8 @@ class PonytaProbitStableWindow(QMainWindow):
         header_layout = QHBoxLayout(self.top_header)
         header_layout.setContentsMargins(15, 6, 15, 6)
 
-        brand_label = QLabel("🐴 <b>PONYTA PROVIT <span style='color: #007acc;'>v1.0 STABLE</span></b>  <span style='color: #71717a;'>|  Quimera Studio</span>")
+        brand_label = QLabel(
+            "🐴 <b>PONYTA PROVIT <span style='color: #007acc;'>v1.0 STABLE</span></b>  <span style='color: #71717a;'>|  Quimera Studio</span>")
         brand_label.setStyleSheet("font-size: 13px;")
         header_layout.addWidget(brand_label)
         header_layout.addStretch()
@@ -373,7 +401,7 @@ class PonytaProbitStableWindow(QMainWindow):
         sidebar_layout.setContentsMargins(6, 6, 6, 6)
 
         self.sidebar_tabs = QTabWidget()
-        
+
         # Tab 1: Playlist
         pl_container = QWidget()
         pl_layout = QVBoxLayout(pl_container)
@@ -417,7 +445,7 @@ class PonytaProbitStableWindow(QMainWindow):
         self.bookmarks_list = QListWidget()
         self.bookmarks_list.itemDoubleClicked.connect(self.jump_to_bookmark)
         bm_layout.addWidget(self.bookmarks_list)
-        
+
         bm_btns = QHBoxLayout()
         btn_add_bm = QPushButton("📍 Marcar")
         btn_add_bm.clicked.connect(self.add_bookmark)
@@ -426,7 +454,7 @@ class PonytaProbitStableWindow(QMainWindow):
         bm_btns.addWidget(btn_add_bm)
         bm_btns.addWidget(btn_del_bm)
         bm_layout.addLayout(bm_btns)
-        
+
         self.sidebar_tabs.addTab(bm_container, "⭐ Escenas")
 
         # Tab 4: Biblioteca
@@ -461,7 +489,7 @@ class PonytaProbitStableWindow(QMainWindow):
         self.video_container.setMouseTracking(True)
         video_stack_layout = QVBoxLayout(self.video_container)
         video_stack_layout.setContentsMargins(0, 0, 0, 0)
-        
+
         self.video_widget = QVideoWidget()
         self.video_widget.setMouseTracking(True)
         self.video_widget.setStyleSheet("background-color: #000000;")
@@ -509,7 +537,7 @@ class PonytaProbitStableWindow(QMainWindow):
         # Línea de tiempo
         timeline_layout = QHBoxLayout()
         self.lbl_current_time = QLabel("00:00")
-        
+
         self.time_slider = QSlider(Qt.Horizontal)
         self.time_slider.setRange(0, 1000)
         self.time_slider.sliderPressed.connect(self.on_slider_pressed)
@@ -562,18 +590,18 @@ class PonytaProbitStableWindow(QMainWindow):
         # Control de Volumen + Mute
         vol_layout = QHBoxLayout()
         vol_layout.setSpacing(6)
-        
+
         self.btn_mute = QPushButton("🔊")
         self.btn_mute.setObjectName("MuteButton")
         self.btn_mute.setFixedWidth(32)
         self.btn_mute.clicked.connect(self.toggle_mute)
-        
+
         self.vol_slider = QSlider(Qt.Horizontal)
         self.vol_slider.setRange(0, 100)
         self.vol_slider.setValue(int(self.audio_output.volume() * 100))
         self.vol_slider.setFixedWidth(100)
         self.vol_slider.valueChanged.connect(self.change_volume)
-        
+
         vol_layout.addWidget(self.btn_mute)
         vol_layout.addWidget(self.vol_slider)
 
@@ -589,7 +617,7 @@ class PonytaProbitStableWindow(QMainWindow):
             w = self.video_container.width()
             h = self.video_container.height()
             self.subtitle_label.setGeometry(int(w * 0.1), h - 70, int(w * 0.8), 50)
-        
+
         if self.isFullScreen():
             if hasattr(self, 'control_bar') and self.control_bar.parent() == self.centralWidget():
                 cb_height = self.control_bar.sizeHint().height()
@@ -613,13 +641,13 @@ class PonytaProbitStableWindow(QMainWindow):
 
     def check_fullscreen_hover(self, pos):
         w, h = self.width(), self.height()
-        
+
         # Borde inferior para la barra de control
         if pos.y() >= h - 70:
             if not self.control_bar.isVisible():
                 self.show_control_bar_animated(True)
             self.fullscreen_hide_timer.start()
-        
+
         # Borde izquierdo para la biblioteca/playlist
         elif pos.x() <= 50:
             if not self.sidebar_container.isVisible():
@@ -637,7 +665,7 @@ class PonytaProbitStableWindow(QMainWindow):
             self.control_bar.raise_()
         else:
             target_rect = QRect(0, self.height(), self.width(), cb_height)
-        
+
         self.cb_anim = QPropertyAnimation(self.control_bar, b"geometry")
         self.cb_anim.setDuration(220)
         self.cb_anim.setStartValue(start_rect)
@@ -657,7 +685,7 @@ class PonytaProbitStableWindow(QMainWindow):
             self.sidebar_container.raise_()
         else:
             target_rect = QRect(-sb_width, 0, sb_width, self.height())
-        
+
         self.sb_anim = QPropertyAnimation(self.sidebar_container, b"geometry")
         self.sb_anim.setDuration(220)
         self.sb_anim.setStartValue(start_rect)
@@ -671,7 +699,7 @@ class PonytaProbitStableWindow(QMainWindow):
             cursor_pos = QCursor.pos()
             local_cb = self.control_bar.mapFromGlobal(cursor_pos)
             local_sb = self.sidebar_container.mapFromGlobal(cursor_pos)
-            
+
             # Si el cursor no está encima de ninguno de los paneles flotantes, ocultarlos
             if not self.control_bar.rect().contains(local_cb) and not self.sidebar_container.rect().contains(local_sb):
                 if self.control_bar.isVisible():
@@ -701,7 +729,7 @@ class PonytaProbitStableWindow(QMainWindow):
         file_menu.addSeparator()
         settings_action = file_menu.addAction("Configuración...")
         settings_action.triggered.connect(self.open_settings_dialog)
-        
+
         file_menu.addSeparator()
         exit_action = file_menu.addAction("Salir")
         exit_action.triggered.connect(self.close)
@@ -760,28 +788,28 @@ class PonytaProbitStableWindow(QMainWindow):
             self.showNormal()
             self.menuBar().show()
             self.top_header.show()
-            
+
             # Restaurar paneles a su layout original
             self.sidebar_container.setParent(self.splitter)
             self.splitter.insertWidget(0, self.sidebar_container)
             self.sidebar_container.show()
-            
+
             self.control_bar.setParent(self.centralWidget())
             self.centralWidget().layout().addWidget(self.control_bar)
             self.control_bar.show()
-            
+
             logging.info("Saliendo de pantalla completa.")
         else:
             self.menuBar().hide()
             self.top_header.hide()
-            
+
             # Extraer para volverse flotantes y ocultarse en pantalla completa
             self.sidebar_container.setParent(self.centralWidget())
             self.sidebar_container.hide()
-            
+
             self.control_bar.setParent(self.centralWidget())
             self.control_bar.hide()
-            
+
             self.showFullScreen()
             logging.info("Entrando en modo pantalla completa limpia con paneles flotantes.")
 
@@ -795,7 +823,7 @@ class PonytaProbitStableWindow(QMainWindow):
             file_path = url.toLocalFile()
             if file_path:
                 self.add_to_playlist_and_recents(file_path)
-        
+
         if self.current_index == -1 and self.playlist_items:
             self.play_playlist_index(0)
 
@@ -807,7 +835,7 @@ class PonytaProbitStableWindow(QMainWindow):
         if files:
             for f in files:
                 self.add_to_playlist_and_recents(f)
-            
+
             if self.current_index == -1:
                 self.play_playlist_index(0)
 
@@ -815,13 +843,13 @@ class PonytaProbitStableWindow(QMainWindow):
         if file_path not in self.playlist_items:
             self.playlist_items.append(file_path)
             self.playlist_widget.addItem(os.path.basename(file_path))
-        
+
         if file_path in self.recents_items:
             self.recents_items.remove(file_path)
         self.recents_items.insert(0, file_path)
         if len(self.recents_items) > 10:
             self.recents_items.pop()
-        
+
         self.update_recents_menu()
         self.save_persistence_data()
 
@@ -908,7 +936,8 @@ class PonytaProbitStableWindow(QMainWindow):
         if is_image:
             self.media_stack.setCurrentIndex(1)
             pixmap = QPixmap(path)
-            self.image_label.setPixmap(pixmap.scaled(self.image_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.image_label.setPixmap(
+                pixmap.scaled(self.image_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
             self.lbl_current_time.setText("00:00")
             self.lbl_total_time.setText("00:00")
             self.time_slider.setValue(0)
@@ -923,7 +952,7 @@ class PonytaProbitStableWindow(QMainWindow):
                 self.statusBar().showMessage(f"Vídeo activo: {os.path.basename(path)}")
 
             self.media_player.setSource(QUrl.fromLocalFile(path))
-            
+
             if path in self.history_data and self.history_data[path] > 0:
                 saved_pos = self.history_data[path]
                 self.media_player.setPosition(saved_pos)
@@ -992,7 +1021,8 @@ class PonytaProbitStableWindow(QMainWindow):
     def handle_media_error(self, error, error_string):
         err_msg = f"Error multimedia detectado: {error_string}"
         logging.error(err_msg)
-        QMessageBox.critical(self, "Error de Reproducción", f"No se pudo reproducir el archivo.\nMotivo: {error_string}\nSe registró el fallo en ponyta.log.")
+        QMessageBox.critical(self, "Error de Reproducción",
+                             f"No se pudo reproducir el archivo.\nMotivo: {error_string}\nSe registró el fallo en ponyta.log.")
         self.statusBar().showMessage("Error: Archivo dañado o formato no compatible.")
 
     def clear_playlist(self):
@@ -1033,7 +1063,7 @@ class PonytaProbitStableWindow(QMainWindow):
             if duration > 0:
                 self.time_slider.setValue(int((position / duration) * 1000))
             self.lbl_current_time.setText(self.format_time(position))
-            
+
             if 0 <= self.current_index < len(self.playlist_items):
                 current_path = self.playlist_items[self.current_index]
                 self.history_data[current_path] = position
@@ -1087,7 +1117,8 @@ class PonytaProbitStableWindow(QMainWindow):
         file_path, _ = QFileDialog.getOpenFileName(self, "Cargar Subtítulo SRT", "", "Archivos SRT (*.srt)")
         if file_path:
             self.subtitles = load_srt_file(file_path)
-            QMessageBox.information(self, "Subtítulos cargados", f"Se cargaron {len(self.subtitles)} líneas de subtítulos.")
+            QMessageBox.information(self, "Subtítulos cargados",
+                                    f"Se cargaron {len(self.subtitles)} líneas de subtítulos.")
 
     def add_to_favorites(self):
         if 0 <= self.current_index < len(self.playlist_items):
@@ -1115,7 +1146,7 @@ class PonytaProbitStableWindow(QMainWindow):
             pos_ms = self.media_player.position()
             pos_text = self.lbl_current_time.text()
             bm_key = f"{current_file} [{pos_text}]"
-            
+
             self.bookmarks[bm_key] = {"path": self.playlist_items[self.current_index], "position": pos_ms}
             self.bookmarks_list.addItem(bm_key)
             self.save_persistence_data()
@@ -1149,19 +1180,20 @@ class PonytaProbitStableWindow(QMainWindow):
         if 0 <= self.current_index < len(self.playlist_items):
             path = self.playlist_items[self.current_index]
             file_info = QFileInfo(path)
-            
+
             dialog = QDialog(self)
             dialog.setWindowTitle("Información Multimedia — Quimera Studio")
             dialog.resize(460, 320)
-            
+
             layout = QFormLayout(dialog)
             layout.addRow("<b>Archivo:</b>", QLabel(file_info.fileName()))
             layout.addRow("<b>Ruta:</b>", QLabel(file_info.absoluteFilePath()))
-            layout.addRow("<b>Tamaño:</b>", QLabel(f"{file_info.size() / (1024*1024):.2f} MB"))
+            layout.addRow("<b>Tamaño:</b>", QLabel(f"{file_info.size() / (1024 * 1024):.2f} MB"))
             layout.addRow("<b>Duración:</b>", QLabel(self.lbl_total_time.text()))
-            layout.addRow("<b>Creado:</b>", QLabel(file_info.birthTime().toString() if file_info.birthTime().isValid() else "N/D"))
+            layout.addRow("<b>Creado:</b>",
+                          QLabel(file_info.birthTime().toString() if file_info.birthTime().isValid() else "N/D"))
             layout.addRow("<b>Pipeline:</b>", QLabel("Quimera Studio Stable v1.0"))
-            
+
             btn_close = QPushButton("Cerrar")
             btn_close.clicked.connect(dialog.accept)
             layout.addRow(btn_close)
