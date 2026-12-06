@@ -39,13 +39,23 @@ VSVersionInfo(
 "@
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'version_info.txt'), $versionInfo, (New-Object Text.UTF8Encoding($false)))
 
-# PyInstaller escribe su registro por stderr: en PowerShell 5.1 con 'Stop' eso cortaria
-# el script aunque todo vaya bien. El resultado se comprueba con $LASTEXITCODE.
+# PyInstaller y CMake escriben su registro por stderr: en PowerShell 5.1 con 'Stop' eso
+# cortaria el script aunque todo vaya bien. El resultado se comprueba con $LASTEXITCODE.
 $ErrorActionPreference = 'Continue'
+
+# Motor nativo del Gaming Mode (C++): necesita Visual Studio (o Build Tools) con C++ y CMake
+cmake -S native -B native/build -A x64
+if ($LASTEXITCODE -ne 0) { throw "CMake no pudo configurar el motor nativo (codigo $LASTEXITCODE)" }
+cmake --build native/build --config Release
+if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el motor nativo (codigo $LASTEXITCODE)" }
+$dll = 'native/build/Release/ponyta_gaming.dll'
+if (-not (Test-Path $dll)) { throw "Falta $dll" }
+
 pyinstaller --clean --noconfirm --onedir --windowed `
     --name "Ponyta Media Player" `
     --icon "ppp.ico" `
     --add-data "ppp.ico;." `
+    --add-binary "$dll;." `
     --version-file "version_info.txt" `
     ponyta_media_player.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller fallo (codigo $LASTEXITCODE)" }

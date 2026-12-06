@@ -27,9 +27,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
                                QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QProgressBar, QPushButton, QSizePolicy, QSlider, QSplitter,
-                               QStyle, QStyleOptionSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QStackedWidget, QStyle, QStyleOptionSlider, QTabWidget, QToolButton, QVBoxLayout,
+                               QWidget)
 
 import ponyta_defaults as defaults
+import ponyta_gaming_ui as gaming_ui
 import ponyta_icons as icons
 import ponyta_updater as updater
 
@@ -335,6 +337,18 @@ QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0
 #PreviewTime { color: $text; font-weight: 600; font-family: 'Cascadia Mono', 'Consolas', monospace; }
 QSplitter::handle { background: $border; }
 QDialog QLabel#DialogTitle { font-size: 16px; font-weight: 700; }
+
+#GamingBar { background: $bg; border-bottom: 1px solid $border; }
+#GamingTitle { font-size: 12px; font-weight: 700; letter-spacing: 3px; color: $text; }
+#GamingStatus { color: $muted; font-size: 12px; }
+#GamingStage { background: $video_bg; }
+#GamingMsgTitle { font-size: 18px; font-weight: 700; color: $text; margin-top: 8px; }
+#GamingMsgText { font-size: 13px; color: $muted; margin: 4px 60px; }
+#GamingPanel, #GamingPanelInner { background: $surface; }
+#GamingPanel { border-left: 1px solid $border; }
+#GamingSection { color: $accent; font-size: 10px; font-weight: 700; letter-spacing: 2px; margin-top: 4px; }
+QLabel#StatName { color: $muted; }
+QLabel#StatValue { color: $text; font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px; }
 """)
 
 
@@ -1029,7 +1043,10 @@ class PonytaWindow(QMainWindow):
         self.thumbs = ThumbnailProvider(self)
         self.thumbs.ready.connect(self._on_thumbnail)
 
+        self._gaming = False
+        self._gaming_was_maximized = False
         self._build_ui()
+        self._build_gaming()
         self._build_menu()
         self._connect_engine()
         self.apply_theme(self.settings["theme"])
@@ -1114,6 +1131,12 @@ class PonytaWindow(QMainWindow):
         hl.addSpacing(4)
         hl.addWidget(pill, 0, Qt.AlignmentFlag.AlignVCenter)
         hl.addStretch()
+        self.btn_gaming = QPushButton("  Gaming Mode")
+        self.btn_gaming.setToolTip("Jugar con tu consola a través de una capturadora  (Ctrl+G)")
+        self.btn_gaming.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_gaming.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_gaming.clicked.connect(self.toggle_gaming_mode)
+        hl.addWidget(self.btn_gaming)
         self.btn_open = QPushButton("  Abrir medios")
         self.btn_open.setObjectName("Primary")
         self.btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1315,6 +1338,18 @@ class PonytaWindow(QMainWindow):
         self.statusBar().setSizeGripEnabled(False)
         self.statusBar().showMessage("Listo.")
 
+    def _build_gaming(self):
+        """El reproductor y el Gaming Mode son dos paginas: al cambiar no se rompe nada del otro."""
+        normal = self.takeCentralWidget()
+        self.view_stack = QStackedWidget()
+        self.view_stack.addWidget(normal)
+        self.gaming_page = gaming_ui.GamingPage(self)
+        self.gaming_page.exitRequested.connect(self.exit_gaming_mode)
+        self.gaming_page.fullscreenRequested.connect(self.toggle_fullscreen)
+        self.view_stack.addWidget(self.gaming_page)
+        self.setCentralWidget(self.view_stack)
+        self.normal_view = normal
+
     def _tab_page(self, lst, buttons):
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -1343,7 +1378,10 @@ class PonytaWindow(QMainWindow):
             a.triggered.connect(slot)
             menu.addAction(a)
             self.addAction(a)   # los atajos siguen funcionando con el menu oculto (pantalla completa)
+            self._menu_actions.append(a)
             return a
+
+        self._menu_actions = []
 
         m = mb.addMenu("Archivo")
         self.act_open = act(m, "Abrir archivos…", self.open_media_files, "Ctrl+O")
@@ -1355,7 +1393,7 @@ class PonytaWindow(QMainWindow):
         m.addSeparator()
         act(m, "Configuración…", self.open_settings_dialog, "Ctrl+,")
         m.addSeparator()
-        act(m, "Salir", self.close, "Ctrl+Q")
+        self.act_quit = act(m, "Salir", self.close, "Ctrl+Q")
 
         m = mb.addMenu("Reproducción")
         act(m, "Reproducir / Pausa", self.toggle_play_pause, "Space")
@@ -1367,7 +1405,7 @@ class PonytaWindow(QMainWindow):
         act(m, "Avanzar 5 s", lambda: self.skip_time(5000), "Right")
         act(m, "Retroceder 30 s", lambda: self.skip_time(-30000), "Shift+Left")
         act(m, "Avanzar 30 s", lambda: self.skip_time(30000), "Shift+Right")
-        act(m, "Silenciar", self.toggle_mute, "M")
+        self.act_mute = act(m, "Silenciar", self.toggle_mute, "M")
         m.addSeparator()
         sm = m.addMenu("Velocidad")
         for a in self.speed_group.actions():
@@ -1381,11 +1419,13 @@ class PonytaWindow(QMainWindow):
         self.btn_cc.setChecked(self.settings["show_subtitles"])
 
         m = mb.addMenu("Vídeo")
-        act(m, "Pantalla completa", self.toggle_fullscreen, ["F", "F11"])
+        self.act_fullscreen = act(m, "Pantalla completa", self.toggle_fullscreen, ["F", "F11"])
         esc = QAction(self)
         esc.setShortcut(QKeySequence("Esc"))
         esc.triggered.connect(self.exit_fullscreen)
         self.addAction(esc)
+        self.act_gaming = act(m, "Gaming Mode (capturadora)", self.toggle_gaming_mode, "Ctrl+G")
+        m.addSeparator()
         act(m, "Capturar fotograma", self.take_screenshot, "Ctrl+S")
         act(m, "Abrir carpeta de capturas", self.open_capture_folder)
 
@@ -1426,6 +1466,8 @@ class PonytaWindow(QMainWindow):
         self.btn_cc.setIcon(ic("subtitles"))
         self.btn_shot.setIcon(ic("camera"))
         self.btn_open.setIcon(icons.icon("folder", pal["accent_text"]))
+        self.btn_gaming.setIcon(icons.icon("gamepad", pal["accent"]))
+        self.gaming_page.set_theme(pal)
         self.btn_pl_add.setIcon(ic("add"))
         self.btn_pl_clear.setIcon(ic("trash"))
         self.btn_fav_add.setIcon(ic("star"))
@@ -1871,6 +1913,9 @@ class PonytaWindow(QMainWindow):
         self._update_volume_icon()
 
     def toggle_mute(self):
+        if self._gaming:
+            self.gaming_page.toggle_mute()
+            return
         if self.vol_slider.value() > 0:
             self._last_volume = self.vol_slider.value() / 100.0
             self.vol_slider.setValue(0)
@@ -2127,7 +2172,68 @@ class PonytaWindow(QMainWindow):
             subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
 
     # ------------------------------------------------------- pantalla completa
+    # ------------------------------------------------------- Gaming Mode
+    def toggle_gaming_mode(self):
+        if self._gaming:
+            self.exit_gaming_mode()
+        else:
+            self.enter_gaming_mode()
+
+    def enter_gaming_mode(self):
+        if self._gaming:
+            return
+        if self._fs:
+            self.exit_fullscreen()
+        self._gaming = True
+        self._gaming_was_maximized = self.isMaximized()
+        self._gaming_resume = self.media_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        if self._gaming_resume:
+            self.media_player.pause()
+        self._save_current_position()
+        self.preview.hide()
+        self.menuBar().hide()
+        self.statusBar().hide()
+        # Solo siguen activos los atajos que tienen sentido jugando
+        keep = {self.act_gaming, self.act_fullscreen, self.act_mute, self.act_quit}
+        for a in self._menu_actions:
+            a.setEnabled(a in keep)
+        self.view_stack.setCurrentWidget(self.gaming_page)
+        self.gaming_page.start()
+        logging.info("Gaming Mode activado.")
+
+    def exit_gaming_mode(self):
+        if not self._gaming:
+            return
+        self.gaming_page.stop()
+        self._gaming = False
+        if self.isFullScreen():
+            if self._gaming_was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        for a in self._menu_actions:
+            a.setEnabled(True)
+        self.view_stack.setCurrentWidget(self.normal_view)
+        self.menuBar().show()
+        self.statusBar().show()
+        self.statusBar().showMessage("Has vuelto del Gaming Mode.", 3000)
+        logging.info("Gaming Mode desactivado.")
+
+    def _gaming_fullscreen(self, on):
+        if on and not self.isFullScreen():
+            self._gaming_was_maximized = self.isMaximized()
+            self.showFullScreen()
+        elif not on and self.isFullScreen():
+            if self._gaming_was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        self.gaming_page.set_fullscreen_mode(on)
+
     def toggle_fullscreen(self):
+        if self._gaming:
+            self._gaming_fullscreen(not self.isFullScreen())
+            return
         if self._fs:
             self.exit_fullscreen()
         else:
@@ -2161,6 +2267,10 @@ class PonytaWindow(QMainWindow):
         logging.info("Pantalla completa.")
 
     def exit_fullscreen(self):
+        if self._gaming:
+            if self.isFullScreen():
+                self._gaming_fullscreen(False)
+            return
         if not self._fs:
             return
         self._fs = False
@@ -2551,6 +2661,8 @@ class PonytaWindow(QMainWindow):
             super().keyPressEvent(e)
 
     def closeEvent(self, event):
+        if self._gaming:
+            self.exit_gaming_mode()
         if self._fs:
             self.exit_fullscreen()
         self._save_current_position()
@@ -2620,6 +2732,9 @@ def main():
         # multimedia empaquetado abre el archivo de prueba que recibe como argumento.
         def finish():
             ok = window.media_player.duration() > 0 if window.current_path else True
+            engine = gaming_ui.gaming.Engine()   # el motor del Gaming Mode tiene que venir empaquetado
+            logging.info(f"SELFTEST motor Gaming Mode: {'disponible' if engine.available else engine.error}")
+            ok = ok and engine.available
             logging.info(f"SELFTEST {'OK' if ok else 'FALLO'} (duracion={window.media_player.duration()} ms)")
             window.close()
             app.exit(0 if ok else 3)

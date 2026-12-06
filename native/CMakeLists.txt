@@ -1,0 +1,27 @@
+# Motor nativo del Gaming Mode de Ponyta Media Player (Kimera Studio, GPL-3.0).
+# Compilar:
+#   cmake -S native -B native/build -A x64
+#   cmake --build native/build --config Release
+# Resultado: native/build/Release/ponyta_gaming.dll
+cmake_minimum_required(VERSION 3.20)
+project(ponyta_gaming LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # sin depender del runtime de VC
+
+add_library(ponyta_gaming SHARED
+    src/pg_api.cpp
+    src/pg_devices.cpp
+    src/pg_capture.cpp
+    src/pg_render.cpp
+    src/pg_audio.cpp
+    src/pg_shaders.cpp)
+target_compile_definitions(ponyta_gaming PRIVATE PG_BUILD UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(ponyta_gaming PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(ponyta_gaming PRIVATE
+    d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 oleaut32 cfgmgr32 avrt winmm)
+
+add_executable(pg_selftest src/pg_selftest.cpp)
+target_compile_definitions(pg_selftest PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(pg_selftest PRIVATE ponyta_gaming user32)

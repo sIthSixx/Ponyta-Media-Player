@@ -286,7 +286,36 @@ def _external(p):
     p.drawPolyline(_poly((17, 14), (17, 20), (4, 20), (4, 7), (10, 7)))
 
 
+def _gamepad(p):
+    path = QPainterPath()
+    path.moveTo(7, 7.5)
+    path.lineTo(17, 7.5)
+    path.cubicTo(20, 7.5, 21.5, 11, 22, 15)
+    path.cubicTo(22.4, 18, 20.5, 19.5, 18.6, 17.8)
+    path.lineTo(16.2, 15.5)
+    path.lineTo(7.8, 15.5)
+    path.lineTo(5.4, 17.8)
+    path.cubicTo(3.5, 19.5, 1.6, 18, 2, 15)
+    path.cubicTo(2.5, 11, 4, 7.5, 7, 7.5)
+    p.drawPath(path)
+    p.drawLine(QPointF(7.5, 9.8), QPointF(7.5, 13.2))
+    p.drawLine(QPointF(5.8, 11.5), QPointF(9.2, 11.5))
+    p.save()
+    p.setBrush(p.pen().color())
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(QPointF(16, 10.4), 1.1, 1.1)
+    p.drawEllipse(QPointF(18, 12.6), 1.1, 1.1)
+    p.restore()
+
+
+def _exit(p):
+    p.drawPolyline(_poly((10, 4.5), (5, 4.5), (5, 19.5), (10, 19.5)))
+    p.drawLine(QPointF(10, 12), QPointF(20, 12))
+    p.drawPolyline(_poly((16, 8), (20, 12), (16, 16)))
+
+
 _DRAWERS = {
+    "gamepad": _gamepad, "exit": _exit,
     "play": _play, "pause": _pause, "prev": _prev, "next": _next,
     "back": _back, "forward": _forward,
     "volume": _volume, "volume_low": _volume_low, "mute": _mute,

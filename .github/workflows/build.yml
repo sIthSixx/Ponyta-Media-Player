@@ -66,6 +66,13 @@ jobs:
           $v = (Get-Item $exe).VersionInfo
           Write-Host "Version del .exe: $($v.FileVersion)  |  $($v.CompanyName)  |  $($v.ProductName)"
 
+      - name: Probar el motor del Gaming Mode
+        run: |
+          if (-not (Test-Path 'dist/Ponyta Media Player/_internal/ponyta_gaming.dll')) { throw 'El motor no esta empaquetado' }
+          # Patron de prueba 1080p60 sin capturadora (en CI usa el renderizador por software de Windows)
+          ./native/build/Release/pg_selftest.exe --pattern 4
+          if ($LASTEXITCODE -ne 0) { throw "El motor del Gaming Mode fallo (codigo $LASTEXITCODE)" }
+
       - name: Instalador y zip portable
         id: pack
         run: |
