@@ -26,7 +26,7 @@ GAMING_DEFAULTS = {
     "gaming_mode": "",       # "" automatico, o "alto:tipo" con tipo n60 (nativo 60), n30 (nativo lento), fg
     "gaming_framegen": 0,    # 0 apagada, 1 fijar a 60, 2 libre (al refresco de la pantalla)
     "gaming_caps": {},       # fps reales medidos por capturadora y resolucion: {"nombre": {"1080": 30.0}}
-    "gaming_scaling": 3,     # 3 AMD FSR 1, 1 suave, 0 pixel exacto, 2 RTX VSR, 4 sin reescalado (ninguno marcado)
+    "gaming_scaling": 3,     # 3 AMD FSR 1, 1 suave, 0 pixel exacto, 2 RTX VSR, 5 DLSS, 4 sin reescalado (ninguno marcado)
     "gaming_volume": 100,
     "gaming_mute": False,
 }
@@ -445,7 +445,8 @@ class GamingPage(QWidget):
         grid.setSpacing(8)
         self.scale_tiles = {}
         options = [(3, "AMD FSR", "Más nítido · ligero"), (1, "Suave", "El más ligero"),
-                   (0, "Píxel exacto", "Para juegos retro"), (2, "RTX VSR", "NVIDIA · gasta más")]
+                   (0, "Píxel exacto", "Para juegos retro"), (2, "RTX VSR", "NVIDIA · gasta más"),
+                   (5, "NVIDIA DLSS", "RTX · con el movimiento de Galope")]
         for i, (value, title, sub) in enumerate(options):
             tile = OptionTile(title, sub)
             tile.clicked.connect(lambda v=value: self._choose_scaling(4 if self.settings.get("gaming_scaling") == v else v))
@@ -456,6 +457,9 @@ class GamingPage(QWidget):
         self.scale_tiles[2].setToolTip("RTX Video Super Resolution (gráficas NVIDIA RTX). Se ve muy bien, pero hace "
                                        "trabajar mucho más a la gráfica.\nHay que activarlo también en la NVIDIA App: "
                                        "Sistema › Vídeo › Superresolución.")
+        self.scale_tiles[5].setToolTip("NVIDIA DLSS (gráficas RTX). Reconstruye detalle usando el movimiento que "
+                                       "calcula Galope.\nLa primera vez tarda un par de segundos en cargar. Usa más "
+                                       "memoria que AMD FSR (unos 400 MB).")
         cl.addLayout(grid)
         self.scale_live = QLabel()
         self.scale_live.setObjectName("GamingOption")
@@ -943,6 +947,7 @@ class GamingPage(QWidget):
         if self.panel.isVisible():
             # RTX VSR: solo se ofrece en graficas NVIDIA, y se avisa si esta apagada en la NVIDIA App
             self.scale_tiles[2].setVisible(bool(s.get("vsr_available")) or self.settings.get("gaming_scaling") == 2)
+            self.scale_tiles[5].setVisible(bool(s.get("vsr_available")) or self.settings.get("gaming_scaling") == 5)
             self.scale_warn.setVisible(self.settings.get("gaming_scaling") == 2 and s.get("vsr_state") == 2)
             self._highlight_mode()
             if s.get("height") and s.get("out_height"):

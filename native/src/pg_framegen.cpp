@@ -17,6 +17,7 @@
 #include "pg_fg_flow.h"
 #include "pg_fg_smooth.h"
 #include "pg_fg_interp.h"
+#include "pg_fg_mv.h"
 
 namespace {
 struct FgConstants {
@@ -47,7 +48,8 @@ bool FrameGen::init(ID3D11Device* dev, ID3D11VertexShader* vs, ID3D11SamplerStat
               SUCCEEDED(dev->CreatePixelShader(g_fg_down, sizeof(g_fg_down), nullptr, &ps_down_)) &&
               SUCCEEDED(dev->CreatePixelShader(g_fg_flow, sizeof(g_fg_flow), nullptr, &ps_flow_)) &&
               SUCCEEDED(dev->CreatePixelShader(g_fg_smooth, sizeof(g_fg_smooth), nullptr, &ps_smooth_)) &&
-              SUCCEEDED(dev->CreatePixelShader(g_fg_interp, sizeof(g_fg_interp), nullptr, &ps_interp_));
+              SUCCEEDED(dev->CreatePixelShader(g_fg_interp, sizeof(g_fg_interp), nullptr, &ps_interp_)) &&
+              SUCCEEDED(dev->CreatePixelShader(g_fg_mv, sizeof(g_fg_mv), nullptr, &ps_mv_));
     D3D11_BUFFER_DESC bd = {};
     bd.ByteWidth = sizeof(FgConstants);
     bd.Usage = D3D11_USAGE_DEFAULT;
@@ -60,7 +62,7 @@ bool FrameGen::init(ID3D11Device* dev, ID3D11VertexShader* vs, ID3D11SamplerStat
 void FrameGen::release() {
     release_slots();
     safe_release(cb_);
-    safe_release(ps_interp_); safe_release(ps_smooth_); safe_release(ps_flow_); safe_release(ps_down_);
+    safe_release(ps_mv_); safe_release(ps_interp_); safe_release(ps_smooth_); safe_release(ps_flow_); safe_release(ps_down_);
     safe_release(ps_luma_);
     dev_ = nullptr;
 }
@@ -198,7 +200,7 @@ void FrameGen::push(ID3D11DeviceContext* ctx, ID3D11Texture2D* rgb, int w, int h
     flow_ready_ = false;
     if (count_ == 2) {
         Slot& a = slot_[(cur_ + 1) % 2];
-        flow(ctx, a, s, fwd_);
+        if (need_fwd_) flow(ctx, a, s, fwd_);
         flow(ctx, s, a, bwd_);
         flow_ready_ = true;
     }
@@ -218,6 +220,15 @@ void FrameGen::flow(ID3D11DeviceContext* ctx, Slot& a, Slot& b, FlowLevel* level
         draw(ctx, lv.rtv[0], lv.w, lv.h, ps_flow_, in, 3);
         draw(ctx, lv.rtv[1], lv.w, lv.h, ps_smooth_, &lv.srv[0], 1);
     }
+}
+
+bool FrameGen::motion(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, int w, int h) {
+    if (count_ < 2 || !flow_ready_ || !ps_mv_) return false;
+    FgConstants c = {};
+    c.flow_scale = (float)w_ / (float)bwd_[kWorkLevel].w;
+    set_constants(ctx, &c);
+    draw(ctx, rtv, w, h, ps_mv_, &bwd_[kWorkLevel].srv[1], 1);
+    return true;
 }
 
 bool FrameGen::render(ID3D11DeviceContext* ctx, int64_t t_out, double* used_t) {

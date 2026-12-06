@@ -15,6 +15,7 @@
 #include "pg_fsr_easu.h"   // generados por fxc desde shaders/pg_fsr.hlsl (AMD FSR 1)
 #include "pg_fsr_rcas.h"
 #include "pg_framegen.h"
+#include "pg_dlss.h"
 
 namespace {
 
@@ -585,6 +586,45 @@ void Renderer::run() {
         bool fg_was_on = false;
         int64_t fg_clock = 0;            // ultimo instante mostrado con generacion (ritmo uniforme)
 
+        // DLSS: se arranca solo la primera vez que se elige; el movimiento lo pone Galope
+        Dlss dlss;
+        FrameGen mvgen;
+        bool dlss_tried = false, dlss_ok = false, dlss_reset = true, dlss_need = true, dlss_have = false;
+        std::string dlss_why, dlss_mode;
+        ID3D11Texture2D *mv_tex = nullptr, *dlss_out = nullptr;
+        ID3D11RenderTargetView* mv_rtv = nullptr;
+        ID3D11ShaderResourceView* dlss_srv = nullptr;
+        int dlss_w = 0, dlss_h = 0, mv_w = 0, mv_h = 0;
+        auto release_dlss_targets = [&]() {
+            safe_release(mv_rtv); safe_release(mv_tex); safe_release(dlss_srv); safe_release(dlss_out);
+            dlss_w = dlss_h = mv_w = mv_h = 0;
+            dlss_have = false;
+        };
+        auto ensure_dlss_targets = [&](int fw, int fh, int sw, int sh) -> bool {
+            if (mv_tex && dlss_out && fw == dlss_w && fh == dlss_h && sw == mv_w && sh == mv_h) return true;
+            release_dlss_targets();
+            D3D11_TEXTURE2D_DESC td = {};
+            td.MipLevels = 1;
+            td.ArraySize = 1;
+            td.SampleDesc.Count = 1;
+            td.Width = (UINT)sw;
+            td.Height = (UINT)sh;
+            td.Format = DXGI_FORMAT_R16G16_FLOAT;
+            td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(d.dev->CreateTexture2D(&td, nullptr, &mv_tex)) ||
+                FAILED(d.dev->CreateRenderTargetView(mv_tex, nullptr, &mv_rtv))) { release_dlss_targets(); return false; }
+            td.Width = (UINT)fw;
+            td.Height = (UINT)fh;
+            td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            td.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(d.dev->CreateTexture2D(&td, nullptr, &dlss_out)) ||
+                FAILED(d.dev->CreateShaderResourceView(dlss_out, nullptr, &dlss_srv))) { release_dlss_targets(); return false; }
+            dlss_w = fw; dlss_h = fh; mv_w = sw; mv_h = sh;
+            dlss_need = true;
+            dlss_reset = true;
+            return true;
+        };
+
         Frame frame;
         uint64_t last_seq = 0;
         std::string scaler_shown;
@@ -712,6 +752,7 @@ void Renderer::run() {
                     double dt = qpc_ms(frame.arrival - last_unique_raw);
                     if (dt > 150) {   // pausa o carga: no se mezcla a traves del corte
                         fg.reset();
+                        dlss_reset = true;
                         interval_ms = 0;
                     } else {
                         interval_ms = interval_ms == 0 ? dt : interval_ms * 0.9 + dt * 0.1;
@@ -759,7 +800,9 @@ void Renderer::run() {
 
             // Pasada 2: a la ventana, centrado y sin deformar
             int scaling = opts_->scaling.load();
-            const bool vsr_blocked = fg_active && scaling == 2;   // VSR lee el fotograma original, no el generado
+            const int scaling_wanted = scaling;
+            // VSR y DLSS leen el fotograma original, no el generado: con generacion se usa AMD FSR
+            const bool vsr_blocked = fg_active && (scaling == 2 || scaling == 5);
             if (vsr_blocked) scaling = 3;
             bool use_vsr = false;
             std::string scaler = scaling == 0 ? "Píxel exacto" : scaling == 4 ? "Sin reescalado (tamaño original)"
@@ -791,9 +834,32 @@ void Renderer::run() {
                     scaler = "AMD FSR 1";
                 }
             }
+            bool use_dlss = false;
+            if (scaling == 5 && have_frame) {
+                if (!dlss_tried) {
+                    dlss_tried = true;
+                    dlss_ok = dlss.init(d.dev, dlss_why) && mvgen.init(d.dev, d.vs, d.linear);
+                    if (dlss_ok) mvgen.set_forward(false);
+                    else pg_log("render: DLSS no disponible: %s", dlss_why.c_str());
+                }
+                if (!dlss_ok) scaler = "Suave (DLSS: " + dlss_why + ")";
+                else if (sc <= 1.0) scaler = "Suave (DLSS en espera: solo actúa al agrandar la imagen)";
+                else {
+                    use_dlss = true;
+                    scaler = "NVIDIA DLSS" + (dlss_mode.empty() ? std::string() : " · " + dlss_mode) +
+                             " (movimiento de Galope)";
+                }
+            }
+            if (!use_dlss && (mv_tex || dlss_out)) {   // no ocupar memoria si no se usa
+                release_dlss_targets();
+                mvgen.reset();
+                dlss.release_feature();
+                dlss_mode.clear();
+            }
             if (!use_fsr && d.fsr_tex) d.release_fsr_target();   // no ocupar memoria si no se usa
             if (!use_vsr && d.vp) { d.release_vp(); stats_.vsr_state = 0; }
-            if (vsr_blocked) scaler += " (RTX VSR no se combina con la generación de fotogramas)";
+            if (vsr_blocked) scaler += scaling_wanted == 5 ? " (DLSS no se combina con la generación de fotogramas)"
+                                                           : " (RTX VSR no se combina con la generación de fotogramas)";
             if (scaler != scaler_shown) {
                 scaler_shown = scaler;
                 std::lock_guard<std::mutex> lock(stats_.text_mutex);
@@ -841,6 +907,50 @@ void Renderer::run() {
             float black[4] = {0, 0, 0, 1};
             d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
             if (!use_vsr) d.ctx->ClearRenderTargetView(d.back_rtv, black);
+            if (use_dlss) {
+                int fw = (int)(vw + 0.5f), fh = (int)(vh + 0.5f);
+                int ox = (int)((d.out_w - fw) / 2), oy = (int)((d.out_h - fh) / 2);
+                if (!ensure_dlss_targets(fw, fh, d.src_w, d.src_h)) {
+                    use_dlss = false;
+                } else if ((fresh && !frame.repeat) || dlss_need) {
+                    // Solo con fotogramas nuevos del juego: las repeticiones reutilizan el resultado
+                    mvgen.push(d.ctx, d.rgb, d.src_w, d.src_h, frame.arrival);
+                    bool reset = dlss_reset;
+                    if (!mvgen.motion(d.ctx, mv_rtv, d.src_w, d.src_h)) {
+                        float zero[4] = {0, 0, 0, 0};
+                        d.ctx->ClearRenderTargetView(mv_rtv, zero);
+                        reset = true;
+                    }
+                    ID3D11RenderTargetView* no_rtv = nullptr;
+                    d.ctx->OMSetRenderTargets(1, &no_rtv, nullptr);
+                    std::string mode;
+                    if (dlss.evaluate(d.ctx, d.rgb, d.src_w, d.src_h, mv_tex, dlss_out, fw, fh, reset, mode)) {
+                        dlss_reset = false;
+                        dlss_have = true;
+                        dlss_mode = mode;
+                    } else {
+                        pg_log("render: DLSS fallo al agrandar %dx%d -> %dx%d", d.src_w, d.src_h, fw, fh);
+                        dlss_ok = false;
+                        dlss_why = "falló al agrandar la imagen";
+                        use_dlss = false;
+                    }
+                    dlss_need = false;
+                    d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
+                }
+                if (use_dlss && dlss_have) {   // resultado a su tamano exacto: sin volver a filtrar
+                    D3D11_VIEWPORT vp = {(float)ox, (float)oy, (float)fw, (float)fh, 0, 1};
+                    d.ctx->RSSetViewports(1, &vp);
+                    d.ctx->VSSetShader(d.vs, nullptr, 0);
+                    d.ctx->PSSetShader(d.ps_copy, nullptr, 0);
+                    d.ctx->PSSetShaderResources(0, 1, &dlss_srv);
+                    d.ctx->PSSetSamplers(0, 1, &d.point);
+                    d.ctx->Draw(3, 0);
+                    ID3D11ShaderResourceView* none = nullptr;
+                    d.ctx->PSSetShaderResources(0, 1, &none);
+                } else {
+                    use_dlss = false;
+                }
+            }
             if (use_fsr && src_srv) {
                 int fw = (int)(vw + 0.5f), fh = (int)(vh + 0.5f);
                 int ox = (int)((d.out_w - fw) / 2), oy = (int)((d.out_h - fh) / 2);
@@ -896,7 +1006,7 @@ void Renderer::run() {
                     use_fsr = false;
                 }
             }
-            if (!use_vsr && !use_fsr && have_frame && src_srv) {
+            if (!use_vsr && !use_fsr && !use_dlss && have_frame && src_srv) {
                 D3D11_VIEWPORT vp = {(d.out_w - vw) * 0.5f, (d.out_h - vh) * 0.5f, vw, vh, 0, 1};
                 d.ctx->RSSetViewports(1, &vp);
                 d.ctx->VSSetShader(d.vs, nullptr, 0);
@@ -955,6 +1065,9 @@ void Renderer::run() {
                 ++stats_.presented;
             }
         }
+        release_dlss_targets();   // antes de soltar el dispositivo
+        mvgen.release();
+        dlss.shutdown();
     } while (false);
 
     d.release();

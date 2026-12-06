@@ -15,6 +15,10 @@ public:
     void push(ID3D11DeviceContext* ctx, ID3D11Texture2D* rgb, int w, int h, int64_t ts);
     // Dibuja el fotograma del instante `t_out` (QPC) en la textura de salida. false si aun no hay dos.
     bool render(ID3D11DeviceContext* ctx, int64_t t_out, double* used_t);
+    // Escribe el movimiento del ultimo fotograma al anterior (pixeles nativos) en `rtv` (RG16F, w x h)
+    bool motion(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, int w, int h);
+    // false: solo se calcula el flujo hacia atras (lo que necesita DLSS); la generacion necesita ambos
+    void set_forward(bool on) { need_fwd_ = on; }
     ID3D11ShaderResourceView* output() const { return out_srv_; }
     ID3D11Texture2D* output_texture() const { return out_; }
     int frames() const { return count_; }
@@ -44,7 +48,7 @@ private:
     ID3D11VertexShader* vs_ = nullptr;
     ID3D11SamplerState* linear_ = nullptr;
     ID3D11PixelShader *ps_luma_ = nullptr, *ps_down_ = nullptr, *ps_flow_ = nullptr, *ps_smooth_ = nullptr,
-                      *ps_interp_ = nullptr;
+                      *ps_interp_ = nullptr, *ps_mv_ = nullptr;
     ID3D11Buffer* cb_ = nullptr;
     Slot slot_[2];
     FlowLevel fwd_[5], bwd_[5];   // flujo A->B y B->A por nivel (se usan los niveles 1..4)
@@ -56,4 +60,5 @@ private:
     int count_ = 0;
     int64_t ts_[2] = {};
     bool flow_ready_ = false;
+    bool need_fwd_ = true;
 };

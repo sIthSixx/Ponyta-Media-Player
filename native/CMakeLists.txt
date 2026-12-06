@@ -32,7 +32,7 @@ endforeach()
 
 # Generacion de fotogramas (flujo optico propio), tambien precompilada
 set(PG_FG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/pg_fg.hlsl")
-foreach(entry luma down flow smooth interp)
+foreach(entry luma down flow smooth interp mv)
     add_custom_command(
         OUTPUT "${PG_GEN}/pg_fg_${entry}.h"
         COMMAND "${PG_FXC}" /nologo /T ps_5_0 /E ps_${entry} /O3 /Qstrip_reflect /Qstrip_debug
@@ -50,8 +50,23 @@ add_library(ponyta_gaming SHARED
     src/pg_audio.cpp
     src/pg_shaders.cpp
     src/pg_framegen.cpp
+    src/pg_dlss.cpp
     ${PG_FSR_HEADERS})
 target_include_directories(ponyta_gaming PRIVATE "${PG_GEN}")
+
+# DLSS (opcional): el kit de NVIDIA tiene licencia propia y no va en el repositorio. Si esta en
+# third_party/dlss-sdk (include/, lib/nvsdk_ngx_s.lib, lib/nvngx_dlss.dll) se compila con DLSS.
+set(PG_DLSS_SDK "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dlss-sdk" CACHE PATH "Kit DLSS de NVIDIA")
+if(EXISTS "${PG_DLSS_SDK}/lib/nvsdk_ngx_s.lib" AND EXISTS "${PG_DLSS_SDK}/lib/nvngx_dlss.dll")
+    message(STATUS "Gaming Mode: con DLSS (${PG_DLSS_SDK})")
+    target_compile_definitions(ponyta_gaming PRIVATE PG_HAVE_DLSS)
+    target_include_directories(ponyta_gaming PRIVATE "${PG_DLSS_SDK}/include")
+    target_link_libraries(ponyta_gaming PRIVATE "${PG_DLSS_SDK}/lib/nvsdk_ngx_s.lib")
+    add_custom_command(TARGET ponyta_gaming POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PG_DLSS_SDK}/lib/nvngx_dlss.dll" "$<TARGET_FILE_DIR:ponyta_gaming>")
+else()
+    message(STATUS "Gaming Mode: sin DLSS (no se encontro el kit de NVIDIA)")
+endif()
 target_compile_definitions(ponyta_gaming PRIVATE PG_BUILD UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(ponyta_gaming PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(ponyta_gaming PRIVATE

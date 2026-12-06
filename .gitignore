@@ -24,3 +24,6 @@ Screenshots/
 # Sistema
 Thumbs.db
 desktop.ini
+
+# Kit DLSS de NVIDIA (licencia propia de NVIDIA, no GPL): se descarga aparte, nunca se sube
+native/third_party/dlss-sdk/

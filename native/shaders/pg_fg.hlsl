@@ -128,3 +128,9 @@ float4 ps_interp(VSOut i) : SV_Target {
     float3 nearest = T < 0.5 ? T0.SampleLevel(Linear, uv, 0).rgb : T1.SampleLevel(Linear, uv, 0).rgb;
     return float4(lerp(nearest, c, trust), 1);
 }
+
+// ---------------------------------------------------------------- vectores de movimiento para DLSS
+// Del fotograma actual al anterior, en pixeles de la resolucion nativa (convencion de DLSS)
+float2 ps_mv(VSOut i) : SV_Target {
+    return T0.SampleLevel(Linear, i.uv, 0).xy * FlowScale;
+}

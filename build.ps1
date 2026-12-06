@@ -50,12 +50,17 @@ cmake --build native/build --config Release
 if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar el motor nativo (codigo $LASTEXITCODE)" }
 $dll = 'native/build/Release/ponyta_gaming.dll'
 if (-not (Test-Path $dll)) { throw "Falta $dll" }
+# DLSS (opcional): solo si el motor se compilo con el kit de NVIDIA; va junto a ponyta_gaming.dll
+$dlss = 'native/build/Release/nvngx_dlss.dll'
+$extra = @()
+if (Test-Path $dlss) { $extra = @('--add-binary', "$dlss;.") } else { Write-Host 'Sin DLSS: no se encontro nvngx_dlss.dll' }
 
 pyinstaller --clean --noconfirm --onedir --windowed `
     --name "Ponyta Media Player" `
     --icon "ppp.ico" `
     --add-data "ppp.ico;." `
     --add-binary "$dll;." `
+    @extra `
     --version-file "version_info.txt" `
     ponyta_media_player.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller fallo (codigo $LASTEXITCODE)" }
