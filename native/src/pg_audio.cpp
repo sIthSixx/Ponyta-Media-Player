@@ -3,12 +3,14 @@
 #include "pg_internal.h"
 
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <avrt.h>
 #include <propsys.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <algorithm>
+#include <cstdio>
 
 namespace {
 constexpr REFERENCE_TIME kCaptureBuffer = 100000;   // 10 ms
@@ -85,6 +87,18 @@ void AudioPassthrough::run() {
             stats_.output = to_utf8(endpoint_name(out_dev));
         }
         cap_dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&cap);
+        {
+            IAudioEndpointVolume* ev_in = nullptr;
+            if (SUCCEEDED(cap_dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&ev_in))) {
+                float scalar = 0, db = 0;
+                BOOL muted = FALSE;
+                ev_in->GetMasterVolumeLevelScalar(&scalar);
+                ev_in->GetMasterVolumeLevel(&db);
+                ev_in->GetMute(&muted);
+                pg_log("audio: nivel de grabacion de la capturadora %.0f %% (%.1f dB)%s", scalar * 100, db, muted ? " SILENCIADA" : "");
+                ev_in->Release();
+            }
+        }
         out_dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&out);
         if (!cap || !out || FAILED(cap->GetMixFormat(&fmt))) { fail("No se pudo abrir el audio"); break; }
         if (FAILED(cap->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, kCaptureBuffer, 0, fmt, nullptr))) {
@@ -132,6 +146,12 @@ void AudioPassthrough::run() {
             if (n && SUCCEEDED(rend->GetBuffer(n, &dst))) rend->ReleaseBuffer(n, AUDCLNT_BUFFERFLAGS_SILENT);
         };
         add_silence(kTargetMs);
+        // Diagnostico: PG_AUDIO_DUMP=ruta guarda el audio tal como llega de la capturadora
+        FILE* dump = nullptr;
+        {
+            char path[MAX_PATH] = {};
+            if (GetEnvironmentVariableA("PG_AUDIO_DUMP", path, MAX_PATH)) fopen_s(&dump, path, "wb");
+        }
         cap->Start();
         out->Start();
         stats_.state = 1;
@@ -155,6 +175,7 @@ void AudioPassthrough::run() {
                 DWORD flags = 0;
                 if (FAILED(capc->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
                 ++stats_.packets;
+                if (dump && !(flags & AUDCLNT_BUFFERFLAGS_SILENT)) fwrite(data, 1, (size_t)frames * in_block, dump);
                 if (flags & AUDCLNT_BUFFERFLAGS_SILENT) ++stats_.silent;
                 UINT32 bytes = frames * in_block;
                 UINT32 oframes = bytes / out_block;
@@ -183,6 +204,7 @@ void AudioPassthrough::run() {
         }
         cap->Stop();
         out->Stop();
+        if (dump) fclose(dump);
     } while (false);
 
     if (fmt) CoTaskMemFree(fmt);
