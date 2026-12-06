@@ -26,7 +26,7 @@ GAMING_DEFAULTS = {
     "gaming_mode": "",       # "" automatico, o "alto:tipo" con tipo n60 (nativo 60), n30 (nativo lento), fg
     "gaming_framegen": 0,    # 0 apagada, 1 fijar a 60, 2 libre (al refresco de la pantalla)
     "gaming_caps": {},       # fps reales medidos por capturadora y resolucion: {"nombre": {"1080": 30.0}}
-    "gaming_scaling": 3,     # 3 AMD FSR 1, 1 suave, 0 pixel exacto, 2 RTX Video Super Resolution
+    "gaming_scaling": 3,     # 3 AMD FSR 1, 1 suave, 0 pixel exacto, 2 RTX VSR, 4 sin reescalado (ninguno marcado)
     "gaming_volume": 100,
     "gaming_mute": False,
 }
@@ -164,6 +164,8 @@ class ToggleSwitch(QWidget):
         c.setRgbF(c.redF() + (on.redF() - c.redF()) * t, c.greenF() + (on.greenF() - c.greenF()) * t,
                   c.blueF() + (on.blueF() - c.blueF()) * t)
         p.setBrush(c)
+        if not self.isEnabled():
+            p.setOpacity(0.45)
         r = QRectF(0, 0, self.width(), self.height())
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         d = r.height() - 6
@@ -437,7 +439,8 @@ class GamingPage(QWidget):
         lay.addLayout(tiles)
 
         # Escalado: mosaicos que se eligen con un clic
-        cl = self._card(lay, "Calidad de imagen", "Cómo se agranda la imagen de la consola hasta tu pantalla.")
+        cl = self._card(lay, "Calidad de imagen", "Cómo se agranda la imagen de la consola hasta tu pantalla. "
+                                                   "Vuelve a pulsar la opción marcada para no reescalar nada.")
         grid = QGridLayout()
         grid.setSpacing(8)
         self.scale_tiles = {}
@@ -445,7 +448,7 @@ class GamingPage(QWidget):
                    (0, "Píxel exacto", "Para juegos retro"), (2, "RTX VSR", "NVIDIA · gasta más")]
         for i, (value, title, sub) in enumerate(options):
             tile = OptionTile(title, sub)
-            tile.clicked.connect(lambda v=value: self._choose_scaling(v))
+            tile.clicked.connect(lambda v=value: self._choose_scaling(4 if self.settings.get("gaming_scaling") == v else v))
             grid.addWidget(tile, i // 2, i % 2)
             self.scale_tiles[value] = tile
         self.scale_tiles[3].setToolTip("AMD FidelityFX Super Resolution 1: bordes más definidos casi sin gasto. "
@@ -454,6 +457,10 @@ class GamingPage(QWidget):
                                        "trabajar mucho más a la gráfica.\nHay que activarlo también en la NVIDIA App: "
                                        "Sistema › Vídeo › Superresolución.")
         cl.addLayout(grid)
+        self.scale_live = QLabel()
+        self.scale_live.setObjectName("GamingOption")
+        self.scale_live.setWordWrap(True)
+        cl.addWidget(self.scale_live)
         self.scale_warn = QLabel("La Superresolución está apagada en la NVIDIA App, así que RTX VSR no hace nada. "
                                  "Actívala en NVIDIA App › Sistema › Vídeo › Superresolución, o usa AMD FSR.")
         self.scale_warn.setObjectName("GamingWarn")
@@ -493,11 +500,18 @@ class GamingPage(QWidget):
                                                           "lento que tu pantalla (por ejemplo, de 30 a 60).")
         self.seg_fg = self._segmented([("Apagada", 0), ("Fijar a 60", 1), ("Libre", 2)], "gaming_framegen",
                                       self._on_framegen)
+        self.seg_fg.group.buttons()[0].setToolTip("Sin generación: se ven los fotogramas que da la consola.")
         self.seg_fg.group.buttons()[1].setToolTip("Siempre 60 fps, también en pantallas de 120 o 144 Hz.")
         self.seg_fg.group.buttons()[2].setToolTip("Hasta el refresco de tu pantalla (120, 144 Hz…). Gasta más.")
         cl.addWidget(self.seg_fg)
+        engine_row = QLabel("Motor: <b>Galope</b> · creado para Ponyta, funciona en cualquier gráfica")
+        engine_row.setObjectName("SectionHint")
+        engine_row.setWordWrap(True)
+        engine_row.setToolTip("Galope calcula el movimiento entre dos fotogramas reales de la consola y dibuja los "
+                              "de en medio. Pronto podrás compararlo con AMD FSR 3 (experimental).")
+        cl.addWidget(engine_row)
         self.fg_live = QLabel()
-        self.fg_live.setObjectName("StatValue")
+        self.fg_live.setObjectName("GamingOption")
         self.fg_live.setWordWrap(True)
         cl.addWidget(self.fg_live)
         hint = QLabel("Añade unos 20 ms de retraso (medio fotograma del juego). Si el juego ya va a 60 no hace nada. "
@@ -572,6 +586,7 @@ class GamingPage(QWidget):
         hint.setWordWrap(True)
         cl.addWidget(hint)
 
+        self._set_framegen(self.settings.get("gaming_framegen", 0))
         lay.addStretch(1)
         scroll.setWidget(inner)
         outer.addWidget(scroll)
@@ -614,7 +629,7 @@ class GamingPage(QWidget):
         return bl
 
     def _choose_scaling(self, value, save=True):
-        if value not in self.scale_tiles:
+        if value not in self.scale_tiles and value != 4:
             value = 3
         for v, tile in self.scale_tiles.items():
             tile.set_selected(v == value)
@@ -749,6 +764,12 @@ class GamingPage(QWidget):
 
     def _set_framegen(self, value):
         self.settings["gaming_framegen"] = value
+        # Con generacion la imagen va siempre sincronizada con la pantalla (un fotograma por refresco)
+        self.sw_vsync.blockSignals(True)   # solo se muestra; no cambia la preferencia guardada
+        self.sw_vsync.setChecked(bool(value) or bool(self.settings.get("gaming_vsync")))
+        self.sw_vsync.blockSignals(False)
+        self.sw_vsync.setEnabled(not value)
+        self.sw_vsync.setToolTip("La generación de fotogramas siempre va sincronizada con tu pantalla." if value else "")
         for b in self.seg_fg.group.buttons():
             b.setChecked(b.property("value") == value)
         if self.engine and self.engine.available:
@@ -924,6 +945,19 @@ class GamingPage(QWidget):
             self.scale_tiles[2].setVisible(bool(s.get("vsr_available")) or self.settings.get("gaming_scaling") == 2)
             self.scale_warn.setVisible(self.settings.get("gaming_scaling") == 2 and s.get("vsr_state") == 2)
             self._highlight_mode()
+            if s.get("height") and s.get("out_height"):
+                src_h, out_h = s["height"], s["out_height"]
+                vh = min(out_h, s.get("out_width", 0) * src_h / max(1, s["width"]))   # alto real de la imagen
+                if self.settings.get("gaming_scaling") == 4:
+                    self.scale_live.setText(f"Sin reescalado: {src_h}p a su tamaño original.")
+                elif vh > src_h * 1.02:
+                    self.scale_live.setText(f"Agrandando de {src_h}p a {vh:.0f}p.")
+                elif vh < src_h * 0.98:
+                    self.scale_live.setText(f"La ventana es más pequeña que la imagen ({src_h}p → {vh:.0f}p). "
+                                            "En pantalla completa se ve entera.")
+                else:
+                    self.scale_live.setText(f"Tu pantalla muestra {src_h}p tal cual: no hace falta agrandar "
+                                            "(se nota en pantallas más grandes, como 1440p o 4K).")
             fg_on = s.get("fg_active")
             shown_fps = self._shown_fps if fg_on else self._fps
             self.live["fps"].setText("—" if no_signal else f"{shown_fps:.0f}")

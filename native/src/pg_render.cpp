@@ -583,6 +583,7 @@ void Renderer::run() {
         double interval_ms = 0;          // separacion media entre fotogramas reales del juego
         int64_t last_unique = 0, last_unique_raw = 0;
         bool fg_was_on = false;
+        int64_t fg_clock = 0;            // ultimo instante mostrado con generacion (ritmo uniforme)
 
         Frame frame;
         uint64_t last_seq = 0;
@@ -735,7 +736,16 @@ void Renderer::run() {
                 // Se muestra el instante de hace medio fotograma del juego: asi siempre hay un
                 // fotograma real "despues" con el que interpolar (es el retraso que anade)
                 double delay = interval_ms * 0.5 + 3.0;
-                int64_t t_out = qpc_now() - ms_to_ticks(delay);
+                int64_t ideal = qpc_now() - ms_to_ticks(delay);
+                // Cada Present espera al refresco, asi que el instante mostrado debe avanzar en pasos
+                // identicos: el temblor de despertar del hilo no llega a la imagen (mas fluidez)
+                double hz = std::max(1.0, stats_.refresh_hz.load());
+                UINT skip = (fg_mode == 1 && hz > 90) ? (UINT)std::max(1L, std::lround(hz / 60.0)) : 1;
+                int64_t step = ms_to_ticks(1000.0 / hz * skip);
+                int64_t t_out = fg_clock + step;
+                if (!fg_clock || std::llabs(t_out - ideal) > step / 2) t_out = ideal;   // arranque o desfase
+                else t_out += (ideal - t_out) / 32;   // corrige poco a poco la deriva del reloj de la pantalla
+                fg_clock = t_out;
                 if (fg.render(d.ctx, t_out, nullptr)) {
                     src_srv = fg.output();
                     t_shown = t_out;
@@ -744,7 +754,7 @@ void Renderer::run() {
                     fg_active = false;
                 }
             }
-            if (!fg_active) stats_.fg_delay_ms = 0;
+            if (!fg_active) { stats_.fg_delay_ms = 0; fg_clock = 0; }
             stats_.fg_active = fg_active;
 
             // Pasada 2: a la ventana, centrado y sin deformar
@@ -752,10 +762,12 @@ void Renderer::run() {
             const bool vsr_blocked = fg_active && scaling == 2;   // VSR lee el fotograma original, no el generado
             if (vsr_blocked) scaling = 3;
             bool use_vsr = false;
-            std::string scaler = scaling == 0 ? "Píxel exacto" : "Suave (bilineal)";
+            std::string scaler = scaling == 0 ? "Píxel exacto" : scaling == 4 ? "Sin reescalado (tamaño original)"
+                                                                               : "Suave (bilineal)";
             bool use_fsr = false;
             double sx = d.src_w ? (double)d.out_w / d.src_w : 1, sy = d.src_h ? (double)d.out_h / d.src_h : 1;
             double sc = std::min(sx, sy);
+            if (scaling == 4) sc = std::min(sc, 1.0);   // sin reescalado: se ve a su tamano real (solo se reduce si no cabe)
             float vw = (float)(d.src_w * sc), vh = (float)(d.src_h * sc);
             if (scaling == 2 && have_frame) {
                 std::string why;
@@ -890,7 +902,7 @@ void Renderer::run() {
                 d.ctx->VSSetShader(d.vs, nullptr, 0);
                 d.ctx->PSSetShader(d.ps_copy, nullptr, 0);
                 d.ctx->PSSetShaderResources(0, 1, &src_srv);
-                ID3D11SamplerState* smp_used = scaling == 0 ? d.point : d.linear;
+                ID3D11SamplerState* smp_used = (scaling == 0 || (scaling == 4 && sc == 1.0)) ? d.point : d.linear;
                 d.ctx->PSSetSamplers(0, 1, &smp_used);
                 d.ctx->Draw(3, 0);
                 ID3D11ShaderResourceView* none = nullptr;
