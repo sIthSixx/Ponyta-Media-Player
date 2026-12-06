@@ -111,6 +111,6 @@ Distribuido bajo la **GNU General Public License v3.0**. Puedes usarlo, estudiar
 
 ## Autor
 
-**César Neftalí Ureña** · Quimera Studio · [@sIthSixx](https://github.com/sIthSixx)
+**César Neftalí Ureña** · Kimera Studio · [@sIthSixx](https://github.com/sIthSixx)
 
 Copyright © 2026 César Neftalí Ureña.
