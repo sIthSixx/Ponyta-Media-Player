@@ -22,6 +22,7 @@ GAMING_DEFAULTS = {
     "gaming_range": 0,       # 0 auto, 1 limitado, 2 completo
     "gaming_matrix": 0,      # 0 auto, 1 BT.709, 2 BT.601
     "gaming_vsync": 1,       # 1 sin tearing, 0 latencia minima
+    "gaming_smooth": 1,      # 1 priorizar 60 fps, 0 maxima resolucion
     "gaming_scaling": 1,     # 1 suave, 0 pixel exacto
     "gaming_volume": 100,
     "gaming_mute": False,
@@ -232,6 +233,19 @@ class GamingPage(QWidget):
         lay.addWidget(hint)
 
         self._section(lay, "Latencia")
+        lay.addWidget(QLabel("Prioridad"))
+        self.cmb_smooth = QComboBox()
+        self.cmb_smooth.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for text, value in [("Fluidez (60 fps)", 1), ("Nitidez (máxima resolución)", 0)]:
+            self.cmb_smooth.addItem(text, value)
+        self.cmb_smooth.setCurrentIndex(max(0, self.cmb_smooth.findData(self.settings.get("gaming_smooth", 1))))
+        self.cmb_smooth.currentIndexChanged.connect(self._on_smooth)
+        lay.addWidget(self.cmb_smooth)
+        hint = QLabel("Algunas capturadoras anuncian 1080p a 60 fps pero solo dan 30. En «Fluidez», Ponyta lo "
+                      "detecta y baja la resolución lo justo para ir a 60.")
+        hint.setObjectName("SectionHint")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
         self.chk_vsync = QCheckBox("Sin tearing (sincronización vertical)")
         self.chk_vsync.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.chk_vsync.setChecked(bool(self.settings.get("gaming_vsync", 1)))
@@ -325,6 +339,16 @@ class GamingPage(QWidget):
         e.set_option("volume", self.settings["gaming_volume"] / 100.0)
         e.set_option("mute", 1 if self.settings["gaming_mute"] else 0)
 
+    def _on_smooth(self, _index):
+        self.settings["gaming_smooth"] = self.cmb_smooth.currentData()
+        self.window.save_settings()
+        if self.running:   # el modo de captura se elige al arrancar: se reinicia la captura
+            self.stats_timer.stop()
+            self.engine.stop()
+            self.running = False
+            self._fps = 0.0
+            self._try_start()
+
     def _on_volume(self, v):
         self.vol_label.setText(f"{v} %")
         self.settings["gaming_volume"] = v
@@ -368,6 +392,7 @@ class GamingPage(QWidget):
 
     def _start_worker(self, hwnd):
         try:
+            self.engine.set_option("smooth", self.settings.get("gaming_smooth", 1))
             r = self.engine.start(hwnd, "", 2160, True)
             err = self.engine.last_error() if r != 0 else ""
         except Exception as e:  # nunca debe tumbar la interfaz
@@ -444,7 +469,9 @@ class GamingPage(QWidget):
             L["device"].setText(s.get("device", "—"))
             L["signal"].setText("Sin señal" if no_signal else f"{res} a {s.get('fps_nominal', 0):.0f} Hz")
             L["format"].setText(s.get("format", "—"))
-            L["fps"].setText(f"{self._fps:.1f} por segundo")
+            real = s.get("fps_real", 0)
+            L["fps"].setText(f"{self._fps:.1f} por segundo" +
+                             (f" (la capturadora da {real:.0f})" if real and real < s.get("fps_nominal", 0) * 0.7 else ""))
             L["latency"].setText(f"{lat:.2f} ms" + (" · sin tearing" if self.settings["gaming_vsync"] else
                                                     " · latencia mínima"))
             L["color"].setText(f"{MATRIX_NAMES.get(s.get('matrix'), '—')} · {RANGE_NAMES.get(s.get('range'), '—')}")

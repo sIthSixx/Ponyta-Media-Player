@@ -2,6 +2,8 @@
 // Kimera Studio - Licencia GPL-3.0
 #include "pg_internal.h"
 
+std::atomic<bool> g_prefer_smooth{true};
+
 #include <avrt.h>
 #include <timeapi.h>
 #include <mfapi.h>
@@ -140,6 +142,11 @@ void Capture::run_device() {
     DWORD task = 0;
     HANDLE avrt = AvSetMmThreadCharacteristicsW(L"Capture", &task);
 
+    // Si la capturadora anuncia 60 fps pero entrega muchos menos (los MS2109 a 1080p dan ~30),
+    // y se prefiere fluidez, se vuelve a abrir con la siguiente resolucion por debajo.
+    bool restart = false;
+    do {
+    restart = false;
     IMFAttributes* attr = nullptr;
     IMFMediaSource* source = nullptr;
     IMFSourceReader* reader = nullptr;
@@ -242,6 +249,10 @@ void Capture::run_device() {
         }
         pg_log("captura: %dx%d @ %.2f %s (jpeg=%d)", width, height, mode.fps, mode.subtype.c_str(), mode.from_jpeg);
         stats_.state = 2;
+        int64_t t0 = 0;
+        uint64_t n0 = 0;
+        int phase = 0;
+        stats_.fps_real = 0;
 
         while (!stop_) {
             DWORD idx = 0, flags = 0;
@@ -284,6 +295,21 @@ void Capture::run_device() {
                     f.arrival = arrival;
                     box_->commit();
                     ++stats_.frames;
+                    // Comprobacion de fluidez: 1 s de calentamiento y 2 s de medida
+                    double el = t0 ? qpc_ms(arrival - t0) / 1000.0 : 0;
+                    if (phase == 0) { t0 = arrival; phase = 1; }
+                    else if (phase == 1 && el >= 1.0) { t0 = arrival; n0 = stats_.frames; phase = 2; }
+                    else if (phase == 2 && el >= 2.0) {
+                        double real = (double)(stats_.frames - n0) / el;
+                        stats_.fps_real = real;
+                        phase = 3;  // solo se mide una vez
+                        if (g_prefer_smooth && mode.fps >= 50 && real < mode.fps * 0.7 && height > 480) {
+                            pg_log("captura: %dx%d da %.1f fps de %.0f anunciados; bajando resolucion para ir a 60",
+                                   width, height, real, mode.fps);
+                            max_height_ = height - 1;
+                            restart = true;
+                        }
+                    }
                 }
                 if (locked2d) b2->Unlock2D();
                 else if (data) buf->Unlock();
@@ -291,6 +317,7 @@ void Capture::run_device() {
                 buf->Release();
             }
             sample->Release();
+            if (restart) break;
         }
     } while (false);
 
@@ -298,6 +325,7 @@ void Capture::run_device() {
     if (source) source->Shutdown();
     safe_release(source);
     safe_release(attr);
+    } while (restart && !stop_);
     if (avrt) AvRevertMmThreadCharacteristics(avrt);
     MFShutdown();
     CoUninitialize();

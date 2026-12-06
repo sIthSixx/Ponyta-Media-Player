@@ -190,7 +190,8 @@ PG_API void pg_resize(int w, int h) {
 }
 
 // Opciones: range (0 auto, 1 limitado, 2 completo), matrix (0 auto, 1 709, 2 601),
-// vsync (0/1), scaling (0 pixel exacto, 1 suave), volume (0-1), mute (0/1)
+// vsync (0/1), scaling (0 pixel exacto, 1 suave), volume (0-1), mute (0/1),
+// smooth (1 priorizar 60 fps bajando resolucion si hace falta, 0 maxima resolucion)
 PG_API void pg_set_option(const char* key, double value) {
     std::lock_guard<std::mutex> lock(g_mutex);
     std::string k = key ? key : "";
@@ -198,6 +199,7 @@ PG_API void pg_set_option(const char* key, double value) {
     else if (k == "matrix") g_opts.matrix = (int)value;
     else if (k == "vsync") g_opts.vsync = (int)value;
     else if (k == "scaling") g_opts.scaling = (int)value;
+    else if (k == "smooth") g_prefer_smooth = value != 0;   // se aplica al (re)arrancar la captura
     else if (k == "volume" && g_audio) g_audio->set_volume((float)value);
     else if (k == "mute" && g_audio) g_audio->set_mute(value != 0);
 }
@@ -216,14 +218,17 @@ PG_API int pg_stats(char* buf, int size) {
     char head[768];
     snprintf(head, sizeof(head),
              "{\"running\":true,\"seconds\":%.2f,\"capture_state\":%d,\"frames\":%llu,\"width\":%d,\"height\":%d,"
-             "\"fps_nominal\":%.2f,\"presented\":%llu,\"latency_ms\":%.2f,\"latency_avg_ms\":%.2f,"
+             "\"fps_nominal\":%.2f,\"fps_real\":%.1f,\"presented\":%llu,\"latency_ms\":%.2f,\"latency_avg_ms\":%.2f,"
              "\"out_width\":%d,\"out_height\":%d,\"tearing\":%s,\"range\":%d,\"matrix\":%d,"
-             "\"audio_state\":%d,\"audio_buffer_ms\":%.1f,\"audio_dropped\":%llu,",
+             "\"audio_state\":%d,\"audio_buffer_ms\":%.1f,\"audio_dropped\":%llu,\"audio_packets\":%llu,"
+             "\"audio_silent\":%llu,\"audio_written\":%llu,\"audio_underruns\":%llu,",
              secs, cs.state.load(), (unsigned long long)cs.frames.load(), cs.width.load(), cs.height.load(),
-             cs.fps_nominal.load(), (unsigned long long)rs.presented.load(), rs.last_latency_ms.load(),
+             cs.fps_nominal.load(), cs.fps_real.load(), (unsigned long long)rs.presented.load(), rs.last_latency_ms.load(),
              rs.avg_latency_ms.load(), rs.out_width.load(), rs.out_height.load(),
              rs.tearing_supported ? "true" : "false", rs.eff_range.load(), rs.eff_matrix.load(), as.state.load(),
-             as.buffer_ms.load(), (unsigned long long)as.dropped.load());
+             as.buffer_ms.load(), (unsigned long long)as.dropped.load(), (unsigned long long)as.packets.load(),
+             (unsigned long long)as.silent.load(), (unsigned long long)as.written.load(),
+             (unsigned long long)as.underruns.load());
     std::string j = head;
     j += "\"device\":\"" + json_escape(dev) + "\",\"format\":\"" + json_escape(sub) + "\",";
     j += "\"adapter\":\"" + json_escape(adapter) + "\",\"audio_device\":\"" + json_escape(a_dev) + "\",";

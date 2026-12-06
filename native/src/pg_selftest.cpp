@@ -53,7 +53,8 @@ int main(int argc, char** argv) {
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"Ponyta Gaming Mode - prueba", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                               CW_USEDEFAULT, CW_USEDEFAULT, 1280, 760, nullptr, nullptr, wc.hInstance, nullptr);
     const char* dev = mode == "--auto" ? "" : "test:pattern";
-    int r = pg_start(hwnd, dev, 2160, 1);
+    const char* mh = getenv("PG_MAX_HEIGHT");
+    int r = pg_start(hwnd, dev, mh ? atoi(mh) : 2160, 1);
     if (argc > 3 && strcmp(argv[3], "--novsync") == 0) pg_set_option("vsync", 0);
     if (r != 0) {
         char err[512];

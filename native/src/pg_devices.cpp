@@ -62,11 +62,16 @@ bool is_standard_16x9(int w, int h) {
 // Orden de preferencia para jugar: 60 fps primero, luego resoluciones de consola (16:9),
 // luego la mayor resolucion permitida, y a igualdad sin compresion antes que MJPEG.
 bool better_mode(const VideoMode& a, const VideoMode& b, int max_height) {
+    static const std::string prefer = [] {   // diagnostico: PG_PREFER_SUBTYPE=MJPG
+        char buf[16] = {};
+        return GetEnvironmentVariableA("PG_PREFER_SUBTYPE", buf, sizeof(buf)) ? std::string(buf) : std::string();
+    }();
     auto key = [&](const VideoMode& m) {
         bool smooth = m.fps >= 49.0;
         bool fits = m.height <= max_height;
+        bool preferred = prefer.empty() ? is_uncompressed(m.subtype) : m.subtype == prefer;
         return std::make_tuple(fits, smooth, is_standard_16x9(m.width, m.height), m.height, m.width,
-                               is_uncompressed(m.subtype), m.fps);
+                               preferred, m.fps);
     };
     return key(a) > key(b);
 }

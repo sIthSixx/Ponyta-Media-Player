@@ -91,10 +91,14 @@ struct CaptureStats {
     std::atomic<uint64_t> frames{0};
     std::atomic<int> width{0}, height{0};
     std::atomic<double> fps_nominal{0};
+    std::atomic<double> fps_real{0};  // medido tras arrancar (0 = aun midiendo)
     std::atomic<int> state{0};        // 0 parado, 1 arrancando, 2 capturando, 3 error, 4 desconectado
     std::mutex text_mutex;
     std::string subtype, device, error;
 };
+
+// true: si la capturadora no llega a los fps anunciados, se baja la resolucion para ir a 60
+extern std::atomic<bool> g_prefer_smooth;
 
 class Capture {
 public:
@@ -156,6 +160,10 @@ struct AudioStats {
     std::atomic<int> state{0};        // 0 parado, 1 activo, 2 sin audio, 3 error
     std::atomic<double> buffer_ms{0};
     std::atomic<uint64_t> dropped{0};
+    std::atomic<uint64_t> packets{0};
+    std::atomic<uint64_t> silent{0};
+    std::atomic<uint64_t> written{0};     // fotogramas de audio enviados a la salida
+    std::atomic<uint64_t> underruns{0};   // veces que la salida estaba vacia al llegar audio
     std::mutex text_mutex;
     std::string device, output, error;
 };
