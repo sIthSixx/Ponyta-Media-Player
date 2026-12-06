@@ -122,7 +122,7 @@ struct RenderOptions {
     std::atomic<int> range{0};       // 0 auto, 1 limitado (16-235), 2 completo (0-255)
     std::atomic<int> matrix{0};      // 0 auto, 1 BT.709, 2 BT.601
     std::atomic<int> vsync{1};       // 1 sin tearing, 0 latencia minima
-    std::atomic<int> scaling{1};     // 0 pixel exacto, 1 bilineal (FSR/VSR llegaran aqui)
+    std::atomic<int> scaling{1};     // 0 pixel exacto, 1 bilineal, 2 RTX Video Super Resolution (NVIDIA)
 };
 
 struct RenderStats {
@@ -133,7 +133,9 @@ struct RenderStats {
     std::atomic<bool> tearing_supported{false};
     std::mutex text_mutex;
     std::string adapter, error;
+    std::string scaler;                       // escalado que se esta usando de verdad
     std::atomic<int> eff_range{0}, eff_matrix{0};
+    std::atomic<bool> vsr_available{false};   // la grafica admite RTX Video Super Resolution
 };
 
 class Renderer {

@@ -50,12 +50,18 @@ int main(int argc, char** argv) {
     wc.lpszClassName = L"PonytaGamingTest";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&wc);
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"Ponyta Gaming Mode - prueba", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                              CW_USEDEFAULT, CW_USEDEFAULT, 1280, 760, nullptr, nullptr, wc.hInstance, nullptr);
+    // PG_WIN=ANCHOxALTO: ventana de ese tamano (sin el cambio de tamano a mitad de prueba)
+    int win_w = 1280, win_h = 760;
+    const char* win = getenv("PG_WIN");
+    bool fixed = win && sscanf_s(win, "%dx%d", &win_w, &win_h) == 2;
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"Ponyta Gaming Mode - prueba", (fixed ? WS_POPUP : WS_OVERLAPPEDWINDOW) | WS_VISIBLE,
+                              fixed ? 0 : CW_USEDEFAULT, fixed ? 0 : CW_USEDEFAULT, win_w, win_h, nullptr, nullptr,
+                              wc.hInstance, nullptr);
     const char* dev = mode == "--auto" ? "" : "test:pattern";
     const char* mh = getenv("PG_MAX_HEIGHT");
     int r = pg_start(hwnd, dev, mh ? atoi(mh) : 2160, 1);
     if (argc > 3 && strcmp(argv[3], "--novsync") == 0) pg_set_option("vsync", 0);
+    if (const char* sc = getenv("PG_SCALING")) pg_set_option("scaling", atof(sc));
     if (r != 0) {
         char err[512];
         pg_last_error(err, sizeof(err));
@@ -64,7 +70,7 @@ int main(int argc, char** argv) {
     }
     ULONGLONG end = GetTickCount64() + (ULONGLONG)(seconds * 1000);
     ULONGLONG resize_at = GetTickCount64() + (ULONGLONG)(seconds * 500);
-    bool resized = false;
+    bool resized = fixed;
     MSG msg;
     while (GetTickCount64() < end) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {

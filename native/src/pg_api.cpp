@@ -190,7 +190,7 @@ PG_API void pg_resize(int w, int h) {
 }
 
 // Opciones: range (0 auto, 1 limitado, 2 completo), matrix (0 auto, 1 709, 2 601),
-// vsync (0/1), scaling (0 pixel exacto, 1 suave), volume (0-1), mute (0/1),
+// vsync (0/1), scaling (0 pixel exacto, 1 suave, 2 RTX VSR), volume (0-1), mute (0/1),
 // smooth (1 priorizar 60 fps bajando resolucion si hace falta, 0 maxima resolucion)
 PG_API void pg_set_option(const char* key, double value) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -211,9 +211,9 @@ PG_API int pg_stats(char* buf, int size) {
     auto& rs = g_renderer->stats();
     auto& as = g_audio->stats();
     double secs = qpc_ms(qpc_now() - g_started) / 1000.0;
-    std::string cap_err, sub, dev, adapter, rend_err, a_dev, a_out, a_err;
+    std::string cap_err, sub, dev, adapter, rend_err, a_dev, a_out, a_err, scaler;
     { std::lock_guard<std::mutex> l(cs.text_mutex); cap_err = cs.error; sub = cs.subtype; dev = cs.device; }
-    { std::lock_guard<std::mutex> l(rs.text_mutex); adapter = rs.adapter; rend_err = rs.error; }
+    { std::lock_guard<std::mutex> l(rs.text_mutex); adapter = rs.adapter; rend_err = rs.error; scaler = rs.scaler; }
     { std::lock_guard<std::mutex> l(as.text_mutex); a_dev = as.device; a_out = as.output; a_err = as.error; }
     char head[768];
     snprintf(head, sizeof(head),
@@ -233,6 +233,7 @@ PG_API int pg_stats(char* buf, int size) {
     j += "\"device\":\"" + json_escape(dev) + "\",\"format\":\"" + json_escape(sub) + "\",";
     j += "\"adapter\":\"" + json_escape(adapter) + "\",\"audio_device\":\"" + json_escape(a_dev) + "\",";
     j += "\"audio_output\":\"" + json_escape(a_out) + "\",";
+    j += "\"scaler\":\"" + json_escape(scaler) + "\",\"vsr_available\":" + (rs.vsr_available ? "true" : "false") + ",";
     std::string err = !rend_err.empty() ? rend_err : !cap_err.empty() ? cap_err : a_err;
     j += "\"error\":\"" + json_escape(err) + "\",\"detected\":" + g_device_json + "}";
     return copy_out(j, buf, size);

@@ -23,7 +23,7 @@ GAMING_DEFAULTS = {
     "gaming_matrix": 0,      # 0 auto, 1 BT.709, 2 BT.601
     "gaming_vsync": 1,       # 1 sin tearing, 0 latencia minima
     "gaming_smooth": 1,      # 1 priorizar 60 fps, 0 maxima resolucion
-    "gaming_scaling": 1,     # 1 suave, 0 pixel exacto
+    "gaming_scaling": 1,     # 1 suave, 0 pixel exacto, 2 RTX Video Super Resolution
     "gaming_volume": 100,
     "gaming_mute": False,
 }
@@ -224,8 +224,14 @@ class GamingPage(QWidget):
                                       "gaming_matrix", "matrix")
         lay.addWidget(self.cmb_matrix)
         lay.addWidget(QLabel("Escalado"))
-        self.cmb_scaling = self._combo([("Suave", 1), ("Píxel exacto", 0)], "gaming_scaling", "scaling")
+        self.cmb_scaling = self._combo([("Suave", 1), ("Píxel exacto", 0),
+                                         ("RTX Video Super Resolution (NVIDIA)", 2)], "gaming_scaling", "scaling")
         lay.addWidget(self.cmb_scaling)
+        hint = QLabel("RTX Video Super Resolution mejora la imagen al agrandarla (gráficas RTX). Actívalo también "
+                      "en la NVIDIA App: Sistema › Vídeo › Superresolución.")
+        hint.setObjectName("SectionHint")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
         hint = QLabel("Si los negros se ven grises o las sombras se pierden, prueba a cambiar el rango de color. "
                       "Puedes compararlo con la tele a través del HDMI OUT de la capturadora.")
         hint.setObjectName("SectionHint")
@@ -276,7 +282,7 @@ class GamingPage(QWidget):
         grid.setVerticalSpacing(5)
         self.stat_labels = {}
         rows = [("device", "Capturadora"), ("signal", "Señal"), ("format", "Formato"), ("fps", "Fotogramas"),
-                ("latency", "Retraso de Ponyta"), ("color", "Color"), ("adapter", "Gráfica"),
+                ("latency", "Retraso de Ponyta"), ("color", "Color"), ("scaler", "Escalado"), ("adapter", "Gráfica"),
                 ("audio", "Audio"), ("audio_out", "Sale por")]
         for i, (key, text) in enumerate(rows):
             name = QLabel(text)
@@ -476,6 +482,7 @@ class GamingPage(QWidget):
                                                     " · latencia mínima"))
             L["color"].setText(f"{MATRIX_NAMES.get(s.get('matrix'), '—')} · {RANGE_NAMES.get(s.get('range'), '—')}")
             L["adapter"].setText(s.get("adapter", "—"))
+            L["scaler"].setText(s.get("scaler", "—") or "—")
             astate = s.get("audio_state")
             L["audio"].setText({1: s.get("audio_device", ""), 2: "Sin audio emparejado",
                                 3: "Error: " + s.get("error", "")}.get(astate, "—"))

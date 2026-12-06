@@ -8,8 +8,20 @@
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <algorithm>
+#include <cstdio>
 
 namespace {
+
+// Extension del driver de NVIDIA para RTX Video Super Resolution en el procesador de video de
+// D3D11 (la misma que usan los navegadores y mpv). No necesita ningun SDK: si el driver no la
+// conoce, simplemente no hace nada.
+const GUID kNvidiaPpeInterface = {0xd43ce1b3, 0x1f4b, 0x48ac, {0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7}};
+struct NvidiaStreamExt {
+    UINT version;   // 1
+    UINT method;    // 2 = super resolucion
+    UINT enable;
+};
+constexpr UINT kVendorNvidia = 0x10DE;
 
 struct Params {
     float coefR[4], coefG[4], coefB[4];
@@ -63,6 +75,26 @@ struct D3D {
     ID3D11ShaderResourceView* rgb_srv = nullptr;
     UINT swap_flags = 0;
     int out_w = 0, out_h = 0;
+    UINT vendor = 0;
+    // Procesador de video (RTX Video Super Resolution)
+    ID3D11VideoDevice* vdev = nullptr;
+    ID3D11VideoContext* vctx = nullptr;
+    ID3D11VideoProcessorEnumerator* vpe = nullptr;
+    ID3D11VideoProcessor* vp = nullptr;
+    ID3D11Texture2D* vin = nullptr;                 // fotograma NV12/YUY2 tal cual (en la GPU)
+    ID3D11Texture2D* vin_stage = nullptr;           // copia intermedia que escribe la CPU
+    ID3D11VideoProcessorInputView* vin_view = nullptr;
+    ID3D11VideoProcessorOutputView* vout_view = nullptr;   // el back buffer
+    int vp_in_w = 0, vp_in_h = 0, vp_in_fmt = -1, vp_out_w = 0, vp_out_h = 0;
+    uint64_t vin_seq = 0;
+    bool vp_failed = false;
+
+    void release_vp() {
+        safe_release(vout_view); safe_release(vin_view); safe_release(vin); safe_release(vin_stage); safe_release(vp); safe_release(vpe);
+        vp_in_w = vp_in_h = vp_out_w = vp_out_h = 0;
+        vp_in_fmt = -1;
+        vin_seq = 0;
+    }
 
     void release_source() {
         safe_release(src0_srv); safe_release(src1_srv); safe_release(src0); safe_release(src1);
@@ -71,6 +103,8 @@ struct D3D {
         src_fmt = -1;
     }
     void release() {
+        release_vp();
+        safe_release(vctx); safe_release(vdev);
         release_source();
         safe_release(back_rtv); safe_release(cb); safe_release(linear); safe_release(point);
         safe_release(ps_copy); safe_release(ps_nv12); safe_release(ps_yuy2); safe_release(vs);
@@ -113,6 +147,147 @@ void upload(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const uint8_t* src, 
     else
         for (int r = 0; r < rows; ++r) memcpy(dst + (size_t)r * m.RowPitch, src + (size_t)r * src_pitch, row_bytes);
     ctx->Unmap(tex, 0);
+}
+
+// Prepara el procesador de video para escalar `in` (w x h, NV12/YUY2) a out_w x out_h con RTX VSR.
+bool prepare_vp(D3D& d, int w, int h, int fmt, std::string& why) {
+    if (!d.vdev) { why = "la gráfica no tiene procesador de vídeo"; return false; }
+    if (d.vpe && d.vp_in_w == w && d.vp_in_h == h && d.vp_in_fmt == fmt && d.vp_out_w == d.out_w && d.vp_out_h == d.out_h &&
+        d.vout_view)
+        return true;
+    bool same_input = d.vin && d.vp_in_w == w && d.vp_in_h == h && d.vp_in_fmt == fmt;
+    safe_release(d.vout_view); safe_release(d.vp); safe_release(d.vpe);
+    if (!same_input) { safe_release(d.vin_view); safe_release(d.vin); safe_release(d.vin_stage); d.vin_seq = 0; }
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd = {};
+    cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    cd.InputWidth = (UINT)w;
+    cd.InputHeight = (UINT)h;
+    cd.OutputWidth = (UINT)d.out_w;
+    cd.OutputHeight = (UINT)d.out_h;
+    cd.InputFrameRate = {60, 1};
+    cd.OutputFrameRate = {60, 1};
+    cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_QUALITY;
+    if (FAILED(d.vdev->CreateVideoProcessorEnumerator(&cd, &d.vpe)) ||
+        FAILED(d.vdev->CreateVideoProcessor(d.vpe, 0, &d.vp))) {
+        why = "no se pudo crear el procesador de vídeo";
+        return false;
+    }
+    if (!d.vin) {
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = (UINT)w;
+        td.Height = (UINT)h;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = fmt == PF_YUY2 ? DXGI_FORMAT_YUY2 : DXGI_FORMAT_NV12;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_STAGING;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(d.dev->CreateTexture2D(&td, nullptr, &d.vin_stage))) { why = "textura de entrada no admitida"; return false; }
+        UINT support = 0;
+        d.vpe->CheckVideoProcessorFormat(td.Format, &support);
+        if (!(support & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)) { why = "el procesador de vídeo no acepta la señal"; return false; }
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.CPUAccessFlags = 0;
+        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC iv = {};
+        iv.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+        HRESULT hv = E_FAIL;
+        // Segun el driver, la textura de entrada tiene que poder ser de render o de descodificador
+        for (UINT bind : {(UINT)D3D11_BIND_RENDER_TARGET, (UINT)D3D11_BIND_DECODER, (UINT)D3D11_BIND_SHADER_RESOURCE, 0u}) {
+            safe_release(d.vin_view);
+            safe_release(d.vin);
+            td.BindFlags = bind;
+            if (FAILED(d.dev->CreateTexture2D(&td, nullptr, &d.vin))) continue;
+            hv = d.vdev->CreateVideoProcessorInputView(d.vin, d.vpe, &iv, &d.vin_view);
+            if (SUCCEEDED(hv)) break;
+        }
+        if (FAILED(hv)) {
+            pg_log("render: CreateVideoProcessorInputView 0x%08lx", (unsigned long)hv);
+            why = "el procesador de vídeo no acepta la señal";
+            return false;
+        }
+    }
+    ID3D11Texture2D* back = nullptr;
+    d.swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ov = {};
+    ov.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    HRESULT hr = d.vdev->CreateVideoProcessorOutputView(back, d.vpe, &ov, &d.vout_view);
+    back->Release();
+    if (FAILED(hr)) { why = "el procesador de vídeo no puede dibujar en la ventana"; return false; }
+    // Sin retoques automaticos del driver: solo escalado
+    d.vctx->VideoProcessorSetStreamAutoProcessingMode(d.vp, 0, FALSE);
+    d.vctx->VideoProcessorSetStreamFrameFormat(d.vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+    D3D11_VIDEO_COLOR black = {};
+    black.RGBA.A = 1.f;
+    d.vctx->VideoProcessorSetOutputBackgroundColor(d.vp, FALSE, &black);
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE out_cs = {};
+    out_cs.RGB_Range = 0;   // 0-255
+    d.vctx->VideoProcessorSetOutputColorSpace(d.vp, &out_cs);
+    NvidiaStreamExt ext = {1, 2, 1};
+    hr = d.vctx->VideoProcessorSetStreamExtension(d.vp, 0, &kNvidiaPpeInterface, sizeof(ext), &ext);
+    if (FAILED(hr)) { why = "el driver no admite RTX Video Super Resolution"; return false; }
+    d.vp_in_w = w;
+    d.vp_in_h = h;
+    d.vp_in_fmt = fmt;
+    d.vp_out_w = d.out_w;
+    d.vp_out_h = d.out_h;
+    pg_log("render: RTX Video Super Resolution activado (%dx%d -> ventana %dx%d)", w, h, d.out_w, d.out_h);
+    return true;
+}
+
+// Copia el fotograma a la textura de entrada del procesador de video
+void upload_vp(D3D& d, const Frame& f) {
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(d.ctx->Map(d.vin_stage, 0, D3D11_MAP_WRITE, 0, &m))) return;
+    auto dst = (uint8_t*)m.pData;
+    const uint8_t* src = f.data.data();
+    if (f.format == PF_YUY2) {
+        for (int r = 0; r < f.height; ++r) memcpy(dst + (size_t)r * m.RowPitch, src + (size_t)r * f.pitch, (size_t)f.width * 2);
+    } else {
+        for (int r = 0; r < f.height; ++r) memcpy(dst + (size_t)r * m.RowPitch, src + (size_t)r * f.pitch, (size_t)f.width);
+        uint8_t* uv = dst + (size_t)m.RowPitch * f.height;
+        const uint8_t* suv = src + (size_t)f.pitch * f.height;
+        for (int r = 0; r < f.height / 2; ++r) memcpy(uv + (size_t)r * m.RowPitch, suv + (size_t)r * f.pitch, (size_t)f.width);
+    }
+    d.ctx->Unmap(d.vin_stage, 0);
+    d.ctx->CopyResource(d.vin, d.vin_stage);
+}
+
+// Diagnostico: PG_DUMP_FRAME=ruta.bmp guarda lo que se ve en la ventana tras ~2 s
+void dump_backbuffer(D3D& d, const char* path) {
+    ID3D11Texture2D* back = nullptr;
+    d.swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    D3D11_TEXTURE2D_DESC td;
+    back->GetDesc(&td);
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    td.MiscFlags = 0;
+    ID3D11Texture2D* st = nullptr;
+    if (SUCCEEDED(d.dev->CreateTexture2D(&td, nullptr, &st))) {
+        d.ctx->CopyResource(st, back);
+        D3D11_MAPPED_SUBRESOURCE m;
+        FILE* f = nullptr;
+        if (SUCCEEDED(d.ctx->Map(st, 0, D3D11_MAP_READ, 0, &m)) && fopen_s(&f, path, "wb") == 0 && f) {
+            BITMAPFILEHEADER fh = {};
+            BITMAPINFOHEADER ih = {};
+            ih.biSize = sizeof(ih);
+            ih.biWidth = (LONG)td.Width;
+            ih.biHeight = -(LONG)td.Height;
+            ih.biPlanes = 1;
+            ih.biBitCount = 32;
+            fh.bfType = 0x4D42;
+            fh.bfOffBits = sizeof(fh) + sizeof(ih);
+            fh.bfSize = fh.bfOffBits + td.Width * td.Height * 4;
+            fwrite(&fh, sizeof(fh), 1, f);
+            fwrite(&ih, sizeof(ih), 1, f);
+            for (UINT r = 0; r < td.Height; ++r) fwrite((uint8_t*)m.pData + (size_t)r * m.RowPitch, 4, td.Width, f);
+            fclose(f);
+            d.ctx->Unmap(st, 0);
+            pg_log("render: fotograma guardado en %s", path);
+        }
+        st->Release();
+    }
+    back->Release();
 }
 
 }  // namespace
@@ -170,12 +345,17 @@ void Renderer::run() {
             f6->Release();
         }
         D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+        // VIDEO_SUPPORT hace falta para el procesador de video (RTX Video Super Resolution)
         HRESULT hr = D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                                       D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2, D3D11_SDK_VERSION, &d.dev, nullptr,
-                                       &d.ctx);
+                                       D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels, 2,
+                                       D3D11_SDK_VERSION, &d.dev, nullptr, &d.ctx);
+        if (FAILED(hr))
+            hr = D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                   D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2, D3D11_SDK_VERSION, &d.dev, nullptr, &d.ctx);
         if (adapter) {
             DXGI_ADAPTER_DESC1 desc{};
             adapter->GetDesc1(&desc);
+            d.vendor = desc.VendorId;
             std::lock_guard<std::mutex> lock(stats_.text_mutex);
             stats_.adapter = to_utf8(desc.Description);
             adapter->Release();
@@ -187,6 +367,9 @@ void Renderer::run() {
             stats_.adapter = "Microsoft WARP (software)";
         }
         if (FAILED(hr)) { fail("No se pudo iniciar Direct3D 11"); break; }
+        d.dev->QueryInterface(IID_PPV_ARGS(&d.vdev));
+        d.ctx->QueryInterface(IID_PPV_ARGS(&d.vctx));
+        stats_.vsr_available = d.vendor == kVendorNvidia && d.vdev && d.vctx;
 
         IDXGIDevice* dxdev = nullptr;
         IDXGIAdapter* dxad = nullptr;
@@ -261,6 +444,9 @@ void Renderer::run() {
 
         Frame frame;
         uint64_t last_seq = 0;
+        std::string scaler_shown;
+        char dump_path[MAX_PATH] = {};
+        bool dump_pending = GetEnvironmentVariableA("PG_DUMP_FRAME", dump_path, MAX_PATH) > 0;
         bool have_frame = false;
         double avg = 0;
         HANDLE waits[2] = {box_->event(), wake_};
@@ -275,6 +461,7 @@ void Renderer::run() {
             if (rw != d.out_w || rh != d.out_h) {
                 d.ctx->OMSetRenderTargets(0, nullptr, nullptr);
                 safe_release(d.back_rtv);
+                safe_release(d.vout_view);
                 d.ctx->Flush();
                 if (SUCCEEDED(d.swap->ResizeBuffers(0, (UINT)rw, (UINT)rh, DXGI_FORMAT_UNKNOWN, d.swap_flags))) {
                     d.out_w = rw;
@@ -363,23 +550,88 @@ void Renderer::run() {
             }
 
             // Pasada 2: a la ventana, centrado y sin deformar
+            int scaling = opts_->scaling.load();
+            bool use_vsr = false;
+            std::string scaler = scaling == 0 ? "Píxel exacto" : "Suave (bilineal)";
+            double sx = d.src_w ? (double)d.out_w / d.src_w : 1, sy = d.src_h ? (double)d.out_h / d.src_h : 1;
+            double sc = std::min(sx, sy);
+            float vw = (float)(d.src_w * sc), vh = (float)(d.src_h * sc);
+            if (scaling == 2 && have_frame) {
+                std::string why;
+                if (!stats_.vsr_available) why = "necesita una gráfica NVIDIA RTX";
+                else if (d.vp_failed) why = "no disponible en esta gráfica";
+                else if (sc <= 1.0) why = "en espera: solo actúa al agrandar la imagen";
+                else if (!prepare_vp(d, frame.width, frame.height, frame.format, why)) {
+                    d.vp_failed = true;
+                    d.release_vp();
+                    pg_log("render: RTX VSR desactivado: %s", why.c_str());
+                } else use_vsr = true;
+                scaler = use_vsr ? "RTX Video Super Resolution" : "Suave (RTX VSR " + why + ")";
+            }
+            if (scaler != scaler_shown) {
+                scaler_shown = scaler;
+                std::lock_guard<std::mutex> lock(stats_.text_mutex);
+                stats_.scaler = scaler;
+            }
+            if (use_vsr) {
+                if (d.vin_seq != last_seq) {
+                    upload_vp(d, frame);
+                    d.vin_seq = last_seq;
+                }
+                D3D11_VIDEO_PROCESSOR_COLOR_SPACE in_cs = {};
+                in_cs.YCbCr_Matrix = stats_.eff_matrix.load() == 1 ? 1 : 0;   // 1 = BT.709, 0 = BT.601
+                in_cs.Nominal_Range = stats_.eff_range.load() == NR_FULL ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
+                                                                         : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                d.vctx->VideoProcessorSetStreamColorSpace(d.vp, 0, &in_cs);
+                RECT src_rc = {0, 0, frame.width, frame.height};
+                LONG x0 = (LONG)((d.out_w - vw) * 0.5f), y0 = (LONG)((d.out_h - vh) * 0.5f);
+                RECT dst_rc = {x0, y0, x0 + (LONG)(vw + 0.5f), y0 + (LONG)(vh + 0.5f)};
+                RECT full = {0, 0, d.out_w, d.out_h};
+                d.vctx->VideoProcessorSetStreamSourceRect(d.vp, 0, TRUE, &src_rc);
+                d.vctx->VideoProcessorSetStreamDestRect(d.vp, 0, TRUE, &dst_rc);
+                d.vctx->VideoProcessorSetOutputTargetRect(d.vp, TRUE, &full);
+                D3D11_VIDEO_PROCESSOR_STREAM st = {};
+                st.Enable = TRUE;
+                st.pInputSurface = d.vin_view;
+                if (FAILED(d.vctx->VideoProcessorBlt(d.vp, d.vout_view, 0, 1, &st))) {
+                    d.vp_failed = true;
+                    d.release_vp();
+                    pg_log("render: RTX VSR fallo al dibujar; se vuelve al escalado normal");
+                    use_vsr = false;
+                }
+            }
             float black[4] = {0, 0, 0, 1};
             d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
-            d.ctx->ClearRenderTargetView(d.back_rtv, black);
-            if (have_frame && d.rgb_srv) {
-                double sx = (double)d.out_w / d.src_w, sy = (double)d.out_h / d.src_h;
-                double s = std::min(sx, sy);
-                float vw = (float)(d.src_w * s), vh = (float)(d.src_h * s);
+            if (!use_vsr) d.ctx->ClearRenderTargetView(d.back_rtv, black);
+            if (!use_vsr && have_frame && d.rgb_srv) {
                 D3D11_VIEWPORT vp = {(d.out_w - vw) * 0.5f, (d.out_h - vh) * 0.5f, vw, vh, 0, 1};
                 d.ctx->RSSetViewports(1, &vp);
                 d.ctx->VSSetShader(d.vs, nullptr, 0);
                 d.ctx->PSSetShader(d.ps_copy, nullptr, 0);
                 d.ctx->PSSetShaderResources(0, 1, &d.rgb_srv);
-                ID3D11SamplerState* smp_used = opts_->scaling.load() == 0 ? d.point : d.linear;
+                ID3D11SamplerState* smp_used = scaling == 0 ? d.point : d.linear;
                 d.ctx->PSSetSamplers(0, 1, &smp_used);
                 d.ctx->Draw(3, 0);
                 ID3D11ShaderResourceView* none = nullptr;
                 d.ctx->PSSetShaderResources(0, 1, &none);
+            }
+            if (dump_pending && stats_.presented >= 120) {   // antes de Present: luego el back buffer se descarta
+                dump_pending = false;
+                dump_backbuffer(d, dump_path);
+                if (use_vsr && d.rgb_srv) {   // el mismo fotograma con el escalado normal, para comparar
+                    d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
+                    d.ctx->ClearRenderTargetView(d.back_rtv, black);
+                    D3D11_VIEWPORT vp = {(d.out_w - vw) * 0.5f, (d.out_h - vh) * 0.5f, vw, vh, 0, 1};
+                    d.ctx->RSSetViewports(1, &vp);
+                    d.ctx->VSSetShader(d.vs, nullptr, 0);
+                    d.ctx->PSSetShader(d.ps_copy, nullptr, 0);
+                    d.ctx->PSSetShaderResources(0, 1, &d.rgb_srv);
+                    d.ctx->PSSetSamplers(0, 1, &d.linear);
+                    d.ctx->Draw(3, 0);
+                    ID3D11ShaderResourceView* none = nullptr;
+                    d.ctx->PSSetShaderResources(0, 1, &none);
+                    dump_backbuffer(d, (std::string(dump_path) + ".bilineal.bmp").c_str());
+                }
             }
             bool vsync = opts_->vsync.load() != 0;
             UINT flags = (!vsync && stats_.tearing_supported) ? DXGI_PRESENT_ALLOW_TEARING : 0;
