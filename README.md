@@ -68,7 +68,7 @@ Creado por **César Neftalí Ureña** — © 2026, software libre bajo GPL v3. S
 
 En [**Releases**](../../releases) hay dos opciones:
 
-- **Instalador**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Crea los accesos directos y permite la actualización automática. Si tienes la v1.0 instalada, la sustituye (tus listas y ajustes se conservan).
+- **Instalador**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Crea los accesos directos, registra Ponyta para tus vídeos, música e imágenes y permite la actualización automática. Si tienes la v1.0 instalada, la sustituye (tus listas y ajustes se conservan). Para que abra todo por defecto: *Herramientas → Usar Ponyta como reproductor predeterminado* y, en Windows, **Establecer como predeterminado**.
 - **Portable**: `Ponyta_Media_Player_vX.Y_Portable.zip`. Descomprímelo y abre `Ponyta Media Player.exe`, sin instalar nada. Avisa de las versiones nuevas, pero se actualiza descargando el zip a mano.
 
 Tus listas, favoritos, escenas e historial se guardan en `%LOCALAPPDATA%\QuimeraStudio\PonytaMediaPlayer` (la carpeta conserva el nombre de la v1.0 para no perder nada).
@@ -118,6 +118,7 @@ Desde **Actions → Compilar y publicar → Run workflow** se puede compilar de 
 | Alpha 0.4 | Media Suite: panel lateral, biblioteca y más herramientas. |
 | 1.0 Stable | Pantalla completa limpia, persistencia y logs robustos, favoritos, recientes, modos Repetir / Aleatorio. |
 | 1.1 | Interfaz renovada con iconos vectoriales y tres temas; miniatura y arrastre en vivo en la barra de tiempo; capturas a tamaño real; «continuar donde lo dejé» y escenas corregidos; subtítulos sobre el vídeo con tildes; portadas de música; actualización automática; icono en alta resolución. |
+| 1.1.1 | Ponyta se registra en Windows para sus 33 formatos («Abrir con» y Aplicaciones predeterminadas) y añade la opción *Herramientas → Usar Ponyta como reproductor predeterminado*. Los archivos abiertos con doble clic van a la ventana que ya está abierta. |
 
 Cada versión del código tiene su etiqueta (`v0.1-alpha` … `v0.4-alpha`, `v1.0-stl`, `v1.0-source`): en GitHub, abre el selector de rama → pestaña **Tags**. Las compilaciones están en [Releases](../../releases).
 

@@ -23,6 +23,7 @@ from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QFileInfo, QItemSe
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QIcon,
                            QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient)
 from PySide6.QtMultimedia import QAudioOutput, QMediaFormat, QMediaMetaData, QMediaPlayer, QVideoSink
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
                                QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QProgressBar, QPushButton, QSizePolicy, QSlider, QSplitter,
@@ -32,7 +33,7 @@ import ponyta_icons as icons
 import ponyta_updater as updater
 
 APP_NAME = "Ponyta Media Player"
-APP_VERSION = "1.1"
+APP_VERSION = "1.1.1"
 APP_BRAND = "Kimera Studio"
 APP_AUTHOR = "César Neftalí Ureña"
 GITHUB_REPO = "sIthSixx/Ponyta-Media-Player"
@@ -1388,6 +1389,7 @@ class PonytaWindow(QMainWindow):
         act(m, "Añadir a favoritos", self.add_to_favorites, "Ctrl+D")
         act(m, "Escanear carpeta para la biblioteca…", self.scan_media_folder)
         m.addSeparator()
+        act(m, "Usar Ponyta como reproductor predeterminado…", self.open_default_apps)
         act(m, "Abrir carpeta de registros", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(APP_DATA_DIR)))
 
         m = mb.addMenu("Ayuda")
@@ -2381,6 +2383,26 @@ class PonytaWindow(QMainWindow):
         lay.addLayout(row)
         dlg.exec()
 
+    def open_default_apps(self):
+        """Abre la pagina de Windows donde se elige Ponyta para todos sus formatos de un clic."""
+        if updater.install_dir():
+            url = "ms-settings:defaultapps?registeredAppMachine=Ponyta%20Media%20Player"
+            self.canvas.toast("En Windows pulsa «Establecer como predeterminado» arriba del todo.", ms=6000)
+        else:
+            url = "ms-settings:defaultapps"
+            self.canvas.toast("La versión portable no se registra en Windows: usa el instalador.", error=True, ms=5000)
+        QDesktopServices.openUrl(QUrl(url))
+
+    def open_files_from_other_instance(self, paths):
+        """Archivos abiertos con doble clic mientras Ponyta ya estaba abierto."""
+        files = [p for p in paths if os.path.exists(p)]
+        if files:
+            self.add_paths(files, play_first=True)
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     # ------------------------------------------------------- actualizaciones
     def check_updates_manually(self):
         self._manual_update_check = True
@@ -2478,14 +2500,52 @@ def main():
         except Exception:
             pass
     app = QApplication(sys.argv)
+    selftest = bool(os.environ.get("PONYTA_SELFTEST"))
+
+    # Una sola ventana: si Ponyta ya esta abierto, se le pasan los archivos y se sale
+    files = [os.path.abspath(a) for a in sys.argv[1:]]
+    server_name = f"{APP_USER_MODEL_ID}.{os.environ.get('USERNAME', 'user')}"
+    if not selftest:
+        sock = QLocalSocket()
+        sock.connectToServer(server_name)
+        if sock.waitForConnected(400):
+            sock.write(json.dumps(files).encode("utf-8"))
+            sock.flush()
+            sock.waitForBytesWritten(1000)
+            sock.disconnectFromServer()
+            return
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName(APP_BRAND)
     app.setStyle("Fusion")
     app.setWindowIcon(load_app_icon())
-    selftest = bool(os.environ.get("PONYTA_SELFTEST"))
-    window = PonytaWindow(sys.argv[1:], check_updates=not selftest)
+    window = PonytaWindow(files, check_updates=not selftest)
     window.show()
+    if not selftest:
+        QLocalServer.removeServer(server_name)
+        server = QLocalServer(window)
+        server.listen(server_name)
+
+        def on_connection():
+            conn = server.nextPendingConnection()
+            if conn is None:
+                return
+            buf = bytearray()
+
+            def read():
+                buf.extend(bytes(conn.readAll()))
+
+            def done():
+                read()
+                try:
+                    paths = json.loads(buf.decode("utf-8") or "[]")
+                except ValueError:
+                    paths = []
+                window.open_files_from_other_instance([p for p in paths if isinstance(p, str)])
+                conn.deleteLater()
+            conn.readyRead.connect(read)
+            conn.disconnected.connect(done)
+        server.newConnection.connect(on_connection)
     if selftest:
         # Lo usa la compilacion automatica: comprueba que el .exe arranca y que el motor
         # multimedia empaquetado abre el archivo de prueba que recibe como argumento.

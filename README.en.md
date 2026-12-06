@@ -70,7 +70,7 @@ Created by **César Neftalí Ureña** — © 2026, free software under GPL v3. L
 
 [**Releases**](../../releases) offers two options:
 
-- **Installer**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Creates the shortcuts and enables automatic updates. If v1.0 is installed, it replaces it (your lists and settings are kept).
+- **Installer**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Creates the shortcuts, registers Ponyta for your videos, music and images, and enables automatic updates. If v1.0 is installed, it replaces it (your lists and settings are kept). To open everything by default: *Herramientas → Usar Ponyta como reproductor predeterminado*, then **Set default** in Windows.
 - **Portable**: `Ponyta_Media_Player_vX.Y_Portable.zip`. Extract it and open `Ponyta Media Player.exe`, nothing to install. It tells you about new versions, but you update it by downloading the zip yourself.
 
 Your playlists, favourites, scenes and history are saved in `%LOCALAPPDATA%\QuimeraStudio\PonytaMediaPlayer` (the folder keeps its v1.0 name so nothing is lost).
@@ -120,6 +120,7 @@ GitHub Actions builds the app, checks that the `.exe` starts and plays media, cr
 | Alpha 0.4 | Media Suite: side panel, library and more tools. |
 | 1.0 Stable | Clean fullscreen, robust persistence and logs, favourites, recents, Repeat / Shuffle modes. |
 | 1.1 | Redesigned interface with vector icons and three themes; timeline thumbnails and live scrubbing; full-resolution captures; fixed resume and scene bookmarks; subtitles drawn on the video with accents; music cover art; automatic updates; high-resolution icon. |
+| 1.1.1 | Ponyta registers itself with Windows for its 33 formats («Open with» and Default apps) and adds *Herramientas → Usar Ponyta como reproductor predeterminado*. Files opened by double-click go to the window that is already open. |
 
 Each source version has its own tag (`v0.1-alpha` … `v0.4-alpha`, `v1.0-stl`, `v1.0-source`): on GitHub, open the branch selector → **Tags** tab. Builds are in [Releases](../../releases).
 
