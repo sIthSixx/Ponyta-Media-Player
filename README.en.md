@@ -86,7 +86,7 @@ pip install -r requirements.txt
 python ponyta_media_player.py
 ```
 
-The code is split into three files: `ponyta_media_player.py` (the app), `ponyta_icons.py` (vector icons that follow the theme colour) and `ponyta_updater.py` (checks and downloads updates from GitHub Releases).
+The code is split into four files: `ponyta_media_player.py` (the app), `ponyta_icons.py` (vector icons that follow the theme colour), `ponyta_updater.py` (checks and downloads updates from GitHub Releases) and `ponyta_defaults.py` (default player on Windows).
 
 ## Build
 
@@ -120,7 +120,7 @@ GitHub Actions builds the app, checks that the `.exe` starts and plays media, cr
 | Alpha 0.4 | Media Suite: side panel, library and more tools. |
 | 1.0 Stable | Clean fullscreen, robust persistence and logs, favourites, recents, Repeat / Shuffle modes. |
 | 1.1 | Redesigned interface with vector icons and three themes; timeline thumbnails and live scrubbing; full-resolution captures; fixed resume and scene bookmarks; subtitles drawn on the video with accents; music cover art; automatic updates; high-resolution icon. |
-| 1.1.1 | Ponyta registers itself with Windows for its 33 formats («Open with» and Default apps) and adds *Herramientas → Usar Ponyta como reproductor predeterminado*. Files opened by double-click go to the window that is already open. |
+| 1.1.1 | Ponyta registers itself with Windows for its 33 formats («Open with» and Default apps) and adds *Herramientas → Usar Ponyta como reproductor predeterminado*. Files that an older Ponyta used to open move to the new one by themselves; if they open with another program, it asks once. Files opened by double-click go to the window that is already open. |
 
 Each source version has its own tag (`v0.1-alpha` … `v0.4-alpha`, `v1.0-stl`, `v1.0-source`): on GitHub, open the branch selector → **Tags** tab. Builds are in [Releases](../../releases).
 

@@ -84,7 +84,7 @@ pip install -r requirements.txt
 python ponyta_media_player.py
 ```
 
-El código está repartido en tres archivos: `ponyta_media_player.py` (la aplicación), `ponyta_icons.py` (iconos vectoriales que siguen el color del tema) y `ponyta_updater.py` (búsqueda y descarga de actualizaciones desde GitHub Releases).
+El código está repartido en cuatro archivos: `ponyta_media_player.py` (la aplicación), `ponyta_icons.py` (iconos vectoriales que siguen el color del tema), `ponyta_updater.py` (búsqueda y descarga de actualizaciones desde GitHub Releases) y `ponyta_defaults.py` (reproductor predeterminado en Windows).
 
 ## Compilar
 
@@ -118,7 +118,7 @@ Desde **Actions → Compilar y publicar → Run workflow** se puede compilar de 
 | Alpha 0.4 | Media Suite: panel lateral, biblioteca y más herramientas. |
 | 1.0 Stable | Pantalla completa limpia, persistencia y logs robustos, favoritos, recientes, modos Repetir / Aleatorio. |
 | 1.1 | Interfaz renovada con iconos vectoriales y tres temas; miniatura y arrastre en vivo en la barra de tiempo; capturas a tamaño real; «continuar donde lo dejé» y escenas corregidos; subtítulos sobre el vídeo con tildes; portadas de música; actualización automática; icono en alta resolución. |
-| 1.1.1 | Ponyta se registra en Windows para sus 33 formatos («Abrir con» y Aplicaciones predeterminadas) y añade la opción *Herramientas → Usar Ponyta como reproductor predeterminado*. Los archivos abiertos con doble clic van a la ventana que ya está abierta. |
+| 1.1.1 | Ponyta se registra en Windows para sus 33 formatos («Abrir con» y Aplicaciones predeterminadas) y añade la opción *Herramientas → Usar Ponyta como reproductor predeterminado*. Lo que abría una versión anterior de Ponyta pasa sola a la nueva; si tus archivos se abren con otro programa, lo pregunta una vez. Los archivos abiertos con doble clic van a la ventana que ya está abierta. |
 
 Cada versión del código tiene su etiqueta (`v0.1-alpha` … `v0.4-alpha`, `v1.0-stl`, `v1.0-source`): en GitHub, abre el selector de rama → pestaña **Tags**. Las compilaciones están en [Releases](../../releases).
 

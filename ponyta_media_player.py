@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QMainWindow, QMenu, QProgressBar, QPushButton, QSizePolicy, QSlider, QSplitter,
                                QStyle, QStyleOptionSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
+import ponyta_defaults as defaults
 import ponyta_icons as icons
 import ponyta_updater as updater
 
@@ -859,6 +860,8 @@ DEFAULT_SETTINGS = {
     "show_subtitles": True,
     "preview_thumbnails": True,
     "check_updates": True,
+    "ask_default_player": True,
+    "default_player_asked": "",
     "playback_mode": "order",
     "last_tab": 0,
 }
@@ -1058,6 +1061,8 @@ class PonytaWindow(QMainWindow):
         self.downloader.failed.connect(self._on_update_download_failed)
         if check_updates and self.settings["check_updates"]:
             QTimer.singleShot(2500, self.updates.check)
+        if check_updates:
+            QTimer.singleShot(1500, self.check_default_player)
 
         logging.info(f"{APP_NAME} {APP_VERSION} iniciado.")
         files = [f for f in initial_files if os.path.exists(f)]
@@ -2360,6 +2365,13 @@ class PonytaWindow(QMainWindow):
         lay.addLayout(top)
         body = QLabel(
             f"<p>Desarrollado por <b>{APP_AUTHOR}</b>.</p>"
+            "<p><b>Novedades de la 1.1.1</b></p>"
+            "<ul style='margin-left:-20px;'>"
+            "<li>Ponyta aparece en «Abrir con» para sus 33 formatos y se elige como "
+            "predeterminado de un clic.</li>"
+            "<li>Lo que abría una versión anterior de Ponyta pasa solo a la nueva.</li>"
+            "<li>Los archivos abiertos con doble clic van a la ventana que ya está abierta.</li>"
+            "</ul>"
             "<p><b>Novedades de la 1.1</b></p>"
             "<ul style='margin-left:-20px;'>"
             "<li>Interfaz renovada y tres temas que ahora sí se aplican.</li>"
@@ -2392,6 +2404,63 @@ class PonytaWindow(QMainWindow):
             url = "ms-settings:defaultapps"
             self.canvas.toast("La versión portable no se registra en Windows: usa el instalador.", error=True, ms=5000)
         QDesktopServices.openUrl(QUrl(url))
+
+    def check_default_player(self, exe_path=None, ask=True):
+        """Al abrir: lo que abria un Ponyta anterior pasa a esta version sin preguntar;
+        si los archivos se abren con otro programa, pregunta una vez por version."""
+        if exe_path is None:
+            if not updater.install_dir():
+                return None  # la version portable no se registra en Windows
+            exe_path = sys.executable
+        try:
+            result = defaults.check_defaults(MEDIA_EXTS - {".ts"}, exe_path)
+        except Exception as e:
+            logging.warning(f"No se pudo revisar el reproductor predeterminado: {e}")
+            return None
+        if result["redirected"]:
+            self.canvas.toast("Los archivos que abría la versión anterior ahora se abren con esta.", ms=4500)
+        if (ask and result["other"] and self.settings["ask_default_player"]
+                and self.settings["default_player_asked"] != APP_VERSION):
+            self.settings["default_player_asked"] = APP_VERSION
+            self.save_settings()
+            self.ask_default_player(result["other"])
+        return result
+
+    def ask_default_player(self, exts):
+        dlg = QDialog(self)
+        dlg.setWindowTitle(APP_NAME)
+        dlg.setFixedWidth(460)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(26, 22, 26, 18)
+        lay.setSpacing(12)
+        kinds = [name for name, group in (("vídeos", VIDEO_EXTS), ("música", AUDIO_EXTS), ("imágenes", IMAGE_EXTS))
+                 if group & set(exts)]
+        what = ", ".join(kinds[:-1]) + (" y " if len(kinds) > 1 else "") + kinds[-1]
+        txt = QLabel(f"<div style='font-size:16px; font-weight:700;'>¿Abrir tus archivos con Ponyta?</div>"
+                     f"<p>Ahora mismo tus {what} se abren con otro programa. Windows te deja "
+                     f"elegir Ponyta para todos de un clic: pulsa <b>Establecer como predeterminado</b> "
+                     f"en la página que se abre.</p>")
+        txt.setWordWrap(True)
+        lay.addWidget(txt)
+        never = QCheckBox("No volver a preguntar")
+        lay.addWidget(never)
+        row = QHBoxLayout()
+        row.addStretch()
+        later = QPushButton("Ahora no")
+        later.clicked.connect(dlg.reject)
+        row.addWidget(later)
+        yes = QPushButton("Elegir Ponyta")
+        yes.setObjectName("Primary")
+        yes.setDefault(True)
+        yes.clicked.connect(dlg.accept)
+        row.addWidget(yes)
+        lay.addLayout(row)
+        accepted = dlg.exec() == QDialog.DialogCode.Accepted
+        if never.isChecked():
+            self.settings["ask_default_player"] = False
+            self.save_settings()
+        if accepted:
+            self.open_default_apps()
 
     def open_files_from_other_instance(self, paths):
         """Archivos abiertos con doble clic mientras Ponyta ya estaba abierto."""
