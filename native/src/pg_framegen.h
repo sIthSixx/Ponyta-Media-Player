@@ -6,6 +6,7 @@
 
 class FrameGen {
 public:
+    static constexpr double kMaxT = 1.35;   // hasta un tercio de fotograma de proyeccion pasado el ultimo real
     ~FrameGen() { release(); }
     bool init(ID3D11Device* dev, ID3D11VertexShader* vs, ID3D11SamplerState* linear);
     void release();

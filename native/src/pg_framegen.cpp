@@ -242,9 +242,9 @@ bool FrameGen::render(ID3D11DeviceContext* ctx, int64_t t_out, double* used_t) {
     const Slot& a = slot_[(cur_ + 1) % 2];
     int64_t ta = ts_[(cur_ + 1) % 2], tb = ts_[cur_];
     double t = tb > ta ? (double)(t_out - ta) / (double)(tb - ta) : 1.0;
-    t = std::clamp(t, 0.0, 1.0);
+    t = std::clamp(t, 0.0, kMaxT);   // algo mas de 1: se proyecta el movimiento si el real se retrasa
     if (used_t) *used_t = t;
-    if (t >= 0.995) { ctx->CopyResource(out_, b.rgb); return true; }   // el real: nada que inventar
+    if (t >= 0.995 && t <= 1.005) { ctx->CopyResource(out_, b.rgb); return true; }   // el real: nada que inventar
     if (t <= 0.005) { ctx->CopyResource(out_, a.rgb); return true; }
     FgConstants c = {};
     c.level_size[0] = fwd_[level_].w;

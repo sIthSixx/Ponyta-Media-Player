@@ -588,6 +588,8 @@ void Renderer::run() {
         bool fg_was_on = false;
         int64_t fg_clock = 0;            // ultimo instante mostrado con generacion (ritmo uniforme)
         double fg_need_ms = 0;           // edad maxima del fotograma real mas nuevo al dibujar (maximo que decae)
+        double fg_ages[120] = {};        // edades de los ultimos ~2 s (Galope usa el percentil 70)
+        int fg_age_n = 0;
         // Vigilancia de refrescos perdidos con generacion: si la grafica no llega, Galope pasa a modo ligero
         UINT fs_present = 0, fs_refresh = 0;
         int fg_misses = 0;
@@ -777,6 +779,7 @@ void Renderer::run() {
                         fsr3_reset = true;
                         interval_ms = 0;
                         fg_need_ms = 0;
+                        fg_age_n = 0;
                     } else {
                         interval_ms = interval_ms == 0 ? dt : interval_ms * 0.9 + dt * 0.1;
                         // Suaviza el temblor de llegada por USB: se acerca al ritmo esperado
@@ -826,7 +829,24 @@ void Renderer::run() {
                 // nunca pasa de la separacion entre fotogramas, y el maximo baja ~3 ms por segundo
                 const double age = std::min(qpc_ms(now_fg - fg.ts(0)), interval_ms + 2.0);
                 fg_need_ms = std::max(age, fg_need_ms - 0.05);
-                double delay = std::clamp(fg_need_ms + 1.0, 4.0, interval_ms + 3.0);
+                fg_ages[fg_age_n++ % 120] = age;
+                double need = fg_need_ms;
+                if (opts_->fg_engine.load() != 1 && fg_age_n >= 30) {
+                    // Galope: basta con cubrir 7 de cada 10 llegadas; si el real se retrasa, proyecta el
+                    // movimiento un poco en vez de pararse. Con capturadoras USB irregulares ahorra mucho retraso.
+                    const int n = std::min(fg_age_n, 120);
+                    double tmp[120];
+                    std::copy(fg_ages, fg_ages + n, tmp);
+                    static const int pct = [] {   // PG_FG_PCT: percentil para pruebas (por defecto 70)
+                        char v[8] = {};
+                        int x = GetEnvironmentVariableA("PG_FG_PCT", v, sizeof(v)) ? atoi(v) : 70;
+                        return x >= 50 && x <= 100 ? x : 70;
+                    }();
+                    const int k = std::min(n - 1, n * pct / 100);
+                    std::nth_element(tmp, tmp + k, tmp + n);
+                    need = std::min(need, tmp[k]);
+                }
+                double delay = std::clamp(need + 1.0, 4.0, interval_ms + 3.0);
                 int64_t ideal = now_fg - ms_to_ticks(delay);
                 // Cada Present espera al refresco, asi que el instante mostrado debe avanzar en pasos
                 // identicos: el temblor de despertar del hilo no llega a la imagen (mas fluidez)
@@ -856,7 +876,7 @@ void Renderer::run() {
                     fg_active = false;
                 }
             }
-            if (!fg_active) { stats_.fg_delay_ms = 0; fg_clock = 0; fg_need_ms = 0; }
+            if (!fg_active) { stats_.fg_delay_ms = 0; fg_clock = 0; fg_need_ms = 0; fg_age_n = 0; }
             stats_.fg_active = fg_active;
 
             // Pasada 2: a la ventana, centrado y sin deformar

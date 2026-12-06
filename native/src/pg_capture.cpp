@@ -396,6 +396,8 @@ void Capture::run_pattern() {
     char pf[16] = {};
     double fps = GetEnvironmentVariableA("PG_PATTERN_FPS", pf, sizeof(pf)) ? atof(pf) : 60.0;
     if (fps < 10 || fps > 240) fps = 60.0;
+    char pj[16] = {};
+    const int jitter_ms = GetEnvironmentVariableA("PG_PATTERN_JITTER", pj, sizeof(pj)) ? atoi(pj) : 0;
     stats_.width = w;
     stats_.height = h;
     stats_.fps_nominal = fps;
@@ -435,6 +437,12 @@ void Capture::run_pattern() {
     while (!stop_) {
         next += period;
         std::this_thread::sleep_until(next);
+        const int64_t now = qpc_now();   // instante del contenido (la llegada puede retrasarse)
+        if (jitter_ms > 0) {   // PG_PATTERN_JITTER: llegadas irregulares como una capturadora USB
+            int extra = (int)(n * 7919 % 1000) * jitter_ms / 1000;   // 0..jitter ms
+            if (n % 12 == 11) extra += 16;                            // de vez en cuando, un refresco tarde
+            std::this_thread::sleep_for(std::chrono::milliseconds(extra));
+        }
         Frame& f = box_->begin_write();
         f.width = w;
         f.height = h;
@@ -443,7 +451,6 @@ void Capture::run_pattern() {
         f.range = NR_LIMITED;
         f.matrix = 1;
         f.data = base;
-        const int64_t now = qpc_now();
         // Franja superior negra con un bloque blanco que avanza 720 px/s segun el reloj: asi se sabe
         // exactamente donde deberia estar en cualquier instante (comprobacion de la interpolacion)
         {
@@ -462,7 +469,7 @@ void Capture::run_pattern() {
             uint8_t* p = &f.data[(size_t)r * w * 2 + (size_t)bx * 2];
             for (int x = 0; x < 200; x += 2, p += 4) { p[0] = 235; p[1] = 128; p[2] = 235; p[3] = 128; }
         }
-        f.arrival = now;
+        f.arrival = qpc_now();
         box_->commit();
         ++stats_.frames;
         ++n;

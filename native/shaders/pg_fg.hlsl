@@ -120,11 +120,12 @@ float4 ps_interp(VSOut i) : SV_Target {
     float2 fwdAtB = T2.SampleLevel(Linear, uv + T * fba.xy * toPix, 0).xy;
     float eA = length(fab.xy + backAtA) * FlowScale;            // en pixeles de pantalla
     float eB = length(fba.xy + fwdAtB) * FlowScale;
-    float wA = (1 - T) * exp(-eA * 0.35) + 1e-4;
-    float wB = T * exp(-eB * 0.35) + 1e-4;
+    float wA = saturate(1 - T) * exp(-eA * 0.35) + 1e-4 * step(T, 1.0);   // pasado B (T > 1) solo cuenta B
+    float wB = min(T, 1.0) * exp(-eB * 0.35) + 1e-4;
     float3 c = (a * wA + b * wB) / (wA + wB);
     // Donde ninguno de los dos flujos es fiable, se usa el fotograma real mas cercano (sin fantasmas)
-    float trust = saturate(max(exp(-eA * 0.35), exp(-eB * 0.35)) * 1.5);
+    float trust = T > 1.0 ? saturate(exp(-eB * 0.35) * 1.5)
+                          : saturate(max(exp(-eA * 0.35), exp(-eB * 0.35)) * 1.5);
     float3 nearest = T < 0.5 ? T0.SampleLevel(Linear, uv, 0).rgb : T1.SampleLevel(Linear, uv, 0).rgb;
     return float4(lerp(nearest, c, trust), 1);
 }
