@@ -52,6 +52,7 @@ add_library(ponyta_gaming SHARED
     src/pg_framegen.cpp
     src/pg_dlss.cpp
     src/pg_fsr3fg.cpp
+    src/pg_perf.cpp
     ${PG_FSR_HEADERS})
 target_include_directories(ponyta_gaming PRIVATE "${PG_GEN}")
 
@@ -85,7 +86,7 @@ endif()
 target_compile_definitions(ponyta_gaming PRIVATE PG_BUILD UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(ponyta_gaming PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(ponyta_gaming PRIVATE
-    d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 oleaut32 cfgmgr32 avrt winmm dwmapi)
+    d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 oleaut32 cfgmgr32 avrt winmm dwmapi pdh psapi)
 
 add_executable(pg_selftest src/pg_selftest.cpp)
 target_compile_definitions(pg_selftest PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)

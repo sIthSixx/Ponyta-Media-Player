@@ -53,7 +53,9 @@ class Engine:
         L.pg_start.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
         L.pg_resize.argtypes = [ctypes.c_int, ctypes.c_int]
         L.pg_set_option.argtypes = [ctypes.c_char_p, ctypes.c_double]
-        for fn in (L.pg_stats, L.pg_last_error, L.pg_log_text):
+        self.has_perf = hasattr(L, "pg_perf")
+        texts = [L.pg_stats, L.pg_last_error, L.pg_log_text] + ([L.pg_perf] if self.has_perf else [])
+        for fn in texts:
             fn.argtypes = [ctypes.c_char_p, ctypes.c_int]
         logging.info(f"Motor del Gaming Mode v{L.pg_version()} cargado: {path}")
 
@@ -101,6 +103,19 @@ class Engine:
             return json.loads(self._text(self.lib.pg_stats))
         except ValueError:
             return {"running": False}
+
+    def perf(self):
+        """Rendimiento y temperaturas (solo se mide mientras se llama; -1 = no disponible)."""
+        if not self.lib or not getattr(self, "has_perf", False):
+            return {}
+        try:
+            return json.loads(self._text(self.lib.pg_perf, size=2048))
+        except ValueError:
+            return {}
+
+    def perf_stop(self):
+        if self.lib and getattr(self, "has_perf", False):
+            self.lib.pg_perf_stop()
 
     def last_error(self):
         return self._text(self.lib.pg_last_error)

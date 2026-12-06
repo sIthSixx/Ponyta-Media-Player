@@ -21,6 +21,7 @@ import ponyta_icons as icons
 GAMING_DEFAULTS = {
     "gaming_range": 0,       # 0 auto, 1 limitado, 2 completo
     "gaming_matrix": 0,      # 0 auto, 1 BT.709, 2 BT.601
+    "gaming_perf": 0,        # panel de rendimiento y temperaturas (solo mide si esta encendido)
     "gaming_vsync": 1,       # 1 sin tearing, 0 latencia minima
     "gaming_smooth": 1,      # 1 priorizar 60 fps, 0 maxima resolucion (lo decide gaming_mode)
     "gaming_mode": "",       # "" automatico, o "alto:tipo" con tipo n60 (nativo 60), n30 (nativo lento), fg
@@ -246,6 +247,9 @@ class GamingPage(QWidget):
         self._last_move = 0.0
         self.bridge = _Bridge()
         self.bridge.started.connect(self._on_started)
+        self.perf_timer = QTimer(self)   # solo corre con el panel abierto y la opcion encendida
+        self.perf_timer.setInterval(1000)
+        self.perf_timer.timeout.connect(self._perf_tick)
         self._build()
 
         self.stats_timer = QTimer(self)
@@ -563,6 +567,40 @@ class GamingPage(QWidget):
         row.addWidget(self.vol_label)
         cl.addLayout(row)
 
+        # Rendimiento y temperaturas (opcional)
+        cl = self._card(lay, "Rendimiento y temperaturas")
+        row, self.sw_perf = self._switch_row("Mostrar en este panel",
+                                             "Mide la gráfica y la CPU una vez por segundo, solo mientras este "
+                                             "panel está abierto.", "gaming_perf", self._on_perf)
+        cl.addLayout(row)
+        self.perf_box = QWidget()
+        grid = QGridLayout(self.perf_box)
+        grid.setContentsMargins(0, 4, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        self.perf_labels = {}
+        self.perf_names = {}
+        rows = [("gpu", "Gráfica"), ("temp", "Temperatura"), ("power", "Consumo"), ("load", "Uso de gráfica"),
+                ("vram", "Memoria de vídeo"), ("clock", "Reloj"), ("fan", "Ventilador"), ("cpu", "Procesador"),
+                ("ram", "Memoria")]
+        for i, (key, text) in enumerate(rows):
+            name = QLabel(text)
+            name.setObjectName("StatName")
+            value = QLabel("—")
+            value.setObjectName("GamingOption")
+            value.setWordWrap(True)
+            grid.addWidget(name, i, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(value, i, 1)
+            self.perf_labels[key] = value
+            self.perf_names[key] = name
+        grid.setColumnStretch(1, 1)
+        self.perf_note = QLabel("")
+        self.perf_note.setObjectName("SectionHint")
+        self.perf_note.setWordWrap(True)
+        grid.addWidget(self.perf_note, len(rows), 0, 1, 2)
+        cl.addWidget(self.perf_box)
+        self.perf_box.setVisible(bool(self.settings.get("gaming_perf")))
+
         # Color (avanzado, plegado)
         cl = self._fold(lay, "Color", "Normalmente se acierta solo. Cámbialo si los negros se ven grises o "
                                       "las sombras se pierden (compáralo con la tele por el HDMI OUT).")
@@ -860,10 +898,90 @@ class GamingPage(QWidget):
         show = not self.panel.isVisible()
         self.panel.setVisible(show)
         self.btn_settings.setChecked(show)
+        self._update_perf()
+
+    # ------------------------------------------------------------------ rendimiento y temperaturas
+    def _on_perf(self, on):
+        self.settings["gaming_perf"] = 1 if on else 0
+        self.window.save_settings()
+        self.perf_box.setVisible(on)
+        self._update_perf()
+
+    def _update_perf(self):
+        """Mide solo si la opcion esta encendida, el panel se ve y el Gaming Mode esta abierto."""
+        want = (bool(self.settings.get("gaming_perf")) and self.active and self.panel.isVisible()
+                and self.engine is not None and self.engine.available)
+        if want and not self.perf_timer.isActive():
+            # Abrir NVML y los contadores tarda ~0,2 s: se hace aparte para no congelar la ventana
+            threading.Thread(target=self.engine.perf, daemon=True).start()
+            self.perf_timer.start()
+        elif not want and self.perf_timer.isActive():
+            self.perf_timer.stop()
+            self.engine.perf_stop()   # suelta NVML y los contadores de Windows
+
+    def _perf_tick(self):
+        if not self.engine or not self.engine.available:
+            return
+        d = self.engine.perf()
+        L = self.perf_labels
+
+        def ok(k):
+            v = d.get(k, -1)
+            return isinstance(v, (int, float)) and v >= 0
+
+        L["gpu"].setText(d.get("gpu_name") or "—")
+        if ok("gpu_temp"):
+            t = d["gpu_temp"]
+            L["temp"].setText(f"{t:.0f} °C" + (" · caliente" if t >= 85 else " · templada" if t >= 75 else ""))
+        else:
+            L["temp"].setText("—")
+        if ok("gpu_power_w"):
+            lim = f" de {d['gpu_power_limit_w']:.0f} W" if ok("gpu_power_limit_w") else ""
+            L["power"].setText(f"{d['gpu_power_w']:.1f} W{lim}")
+        else:
+            L["power"].setText("—")
+        load = []
+        if ok("gpu_util"):
+            load.append(f"{d['gpu_util']:.0f} %")
+        elif ok("gpu3d"):
+            load.append(f"{d['gpu3d']:.0f} %")
+        if ok("gpu3d_self"):
+            load.append(f"Ponyta {d['gpu3d_self']:.0f} %")
+        L["load"].setText(" · ".join(load) or "—")
+        vram = []
+        if ok("vram_used_mb") and ok("vram_total_mb"):
+            vram.append(f"{d['vram_used_mb'] / 1024:.1f} / {d['vram_total_mb'] / 1024:.1f} GB")
+        if ok("vram_self_mb"):
+            vram.append(f"Ponyta {d['vram_self_mb']:.0f} MB")
+        L["vram"].setText(" · ".join(vram) or "—")
+        L["clock"].setText(f"{d['gpu_clock_mhz']:.0f} MHz" if ok("gpu_clock_mhz") else "—")
+        fan = ok("gpu_fan")
+        L["fan"].setText(f"{d['gpu_fan']:.0f} %" if fan else "—")
+        L["fan"].setVisible(fan)
+        self.perf_names["fan"].setVisible(fan)
+        cpu = []
+        if ok("cpu"):
+            cpu.append(f"{d['cpu']:.0f} %")
+        if ok("cpu_self"):
+            cpu.append(f"Ponyta {d['cpu_self']:.1f} %")
+        L["cpu"].setText(" · ".join(cpu) or "—")
+        ram = []
+        if ok("ram_self_mb"):
+            ram.append(f"Ponyta {d['ram_self_mb']:.0f} MB")
+        if ok("ram_used_pct"):
+            ram.append(f"sistema {d['ram_used_pct']:.0f} %")
+        L["ram"].setText(" · ".join(ram) or "—")
+        if d.get("nvml"):
+            note = "La temperatura del procesador no se puede leer sin un controlador especial."
+        else:
+            note = ("Temperatura y consumo solo están disponibles en gráficas NVIDIA por ahora. "
+                    "El uso y la memoria se miden en cualquier gráfica.")
+        self.perf_note.setText(note)
 
     # ------------------------------------------------------------------ ciclo de vida
     def start(self):
         self.active = True
+        QTimer.singleShot(0, self._update_perf)
         self.btn_mute.setChecked(bool(self.settings.get("gaming_mute")))
         self._update_mute_icon()
         if self.engine is None:
@@ -925,6 +1043,7 @@ class GamingPage(QWidget):
         self.active = False
         self.retry_timer.stop()
         self.stats_timer.stop()
+        self._update_perf()
         self.set_fullscreen_mode(False)
         if self.engine and self.engine.available and not self._starting:
             self.engine.stop()
