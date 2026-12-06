@@ -392,7 +392,10 @@ void Capture::run_device() {
 // Patron de prueba 1080p60: barras de color BT.709 en rango limitado y un cuadro en movimiento.
 void Capture::run_pattern() {
     const int w = 1920, h = 1080;
-    const double fps = 60.0;
+    // PG_PATTERN_FPS=30: el patron imita un juego a 30 (para probar la generacion de fotogramas)
+    char pf[16] = {};
+    double fps = GetEnvironmentVariableA("PG_PATTERN_FPS", pf, sizeof(pf)) ? atof(pf) : 60.0;
+    if (fps < 10 || fps > 240) fps = 60.0;
     stats_.width = w;
     stats_.height = h;
     stats_.fps_nominal = fps;
@@ -440,12 +443,26 @@ void Capture::run_pattern() {
         f.range = NR_LIMITED;
         f.matrix = 1;
         f.data = base;
+        const int64_t now = qpc_now();
+        // Franja superior negra con un bloque blanco que avanza 720 px/s segun el reloj: asi se sabe
+        // exactamente donde deberia estar en cualquier instante (comprobacion de la interpolacion)
+        {
+            const int sx = (int)((int64_t)(qpc_ms(now) * 0.72) % (w - 200)) & ~1;
+            for (int r = 0; r < 64; ++r) {
+                uint8_t* p = &f.data[(size_t)r * w * 2];
+                for (int x = 0; x < w; x += 2, p += 4) {
+                    const bool on = x >= sx && x < sx + 200;
+                    p[0] = p[2] = on ? 235 : 16;
+                    p[1] = p[3] = 128;
+                }
+            }
+        }
         int bx = (int)((n * 12) % (w - 200)) & ~1, by = h / 3 - 100;
         for (int r = by; r < by + 200; ++r) {
             uint8_t* p = &f.data[(size_t)r * w * 2 + (size_t)bx * 2];
             for (int x = 0; x < 200; x += 2, p += 4) { p[0] = 235; p[1] = 128; p[2] = 235; p[3] = 128; }
         }
-        f.arrival = qpc_now();
+        f.arrival = now;
         box_->commit();
         ++stats_.frames;
         ++n;

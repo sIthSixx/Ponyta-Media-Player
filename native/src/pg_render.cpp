@@ -15,6 +15,7 @@
 #include "pg_fsr_easu.h"   // generados por fxc desde shaders/pg_fsr.hlsl (AMD FSR 1)
 #include "pg_fsr_rcas.h"
 #include "pg_framegen.h"
+#include "pg_trace.h"
 #include "pg_dlss.h"
 #include "pg_fsr3fg.h"
 
@@ -586,6 +587,7 @@ void Renderer::run() {
         int64_t last_unique = 0, last_unique_raw = 0;
         bool fg_was_on = false;
         int64_t fg_clock = 0;            // ultimo instante mostrado con generacion (ritmo uniforme)
+        double fg_need_ms = 0;           // edad maxima del fotograma real mas nuevo al dibujar (maximo que decae)
 
         // AMD FSR 3 (experimental): se arranca solo la primera vez que se elige
         Fsr3Fg fsr3;
@@ -630,6 +632,9 @@ void Renderer::run() {
             dlss_reset = true;
             return true;
         };
+
+        FgTrace trace;
+        if (trace.start()) pg_log("trace: midiendo la fluidez (PG_FG_TRACE)");
 
         Frame frame;
         uint64_t last_seq = 0;
@@ -762,6 +767,7 @@ void Renderer::run() {
                         dlss_reset = true;
                         fsr3_reset = true;
                         interval_ms = 0;
+                        fg_need_ms = 0;
                     } else {
                         interval_ms = interval_ms == 0 ? dt : interval_ms * 0.9 + dt * 0.1;
                         // Suaviza el temblor de llegada por USB: se acerca al ritmo esperado
@@ -800,11 +806,17 @@ void Renderer::run() {
             bool fg_active = fg_mode && interval_ms > target_ms * 1.15 && fg.frames() == 2;
             ID3D11ShaderResourceView* src_srv = d.rgb_srv;
             int64_t t_shown = frame.arrival;
+            double trace_aux = -1;
             if (fg_active) {
-                // Se muestra el instante de hace medio fotograma del juego: asi siempre hay un
-                // fotograma real "despues" con el que interpolar (es el retraso que anade)
-                double delay = interval_ms * 0.5 + 3.0;
-                int64_t ideal = qpc_now() - ms_to_ticks(delay);
+                // Se muestra un instante algo pasado para que siempre haya un fotograma real "despues"
+                // con el que interpolar. El retraso justo depende de cuando llegan los fotogramas
+                // respecto al refresco: se mide la edad del fotograma real mas nuevo en cada dibujo y
+                // se usa su maximo reciente (si fuera menor, la imagen se quedaria quieta a ratos).
+                const int64_t now_fg = qpc_now();
+                const double age = qpc_ms(now_fg - fg.ts(0));
+                fg_need_ms = std::max(age, fg_need_ms - 0.02);   // baja despacio (~1 ms por segundo)
+                double delay = std::clamp(fg_need_ms + 1.0, 4.0, interval_ms + 8.0);
+                int64_t ideal = now_fg - ms_to_ticks(delay);
                 // Cada Present espera al refresco, asi que el instante mostrado debe avanzar en pasos
                 // identicos: el temblor de despertar del hilo no llega a la imagen (mas fluidez)
                 double hz = std::max(1.0, stats_.refresh_hz.load());
@@ -821,6 +833,7 @@ void Renderer::run() {
                     int64_t ta = fg.ts(1), tb = fg.ts(0);
                     double t = tb > ta ? (double)(t_out - ta) / (double)(tb - ta) : 1.0;
                     src_srv = t < 0.25 ? fg.real(1) : t < 0.75 ? fsr3.output() : fg.real(0);
+                    trace_aux = t;
                     if (fsr3_only_mid) src_srv = fsr3.output();   // diagnostico: PG_FG_ONLY_GENERATED
                     t_shown = t_out;
                     stats_.fg_delay_ms = delay;
@@ -832,7 +845,7 @@ void Renderer::run() {
                     fg_active = false;
                 }
             }
-            if (!fg_active) { stats_.fg_delay_ms = 0; fg_clock = 0; }
+            if (!fg_active) { stats_.fg_delay_ms = 0; fg_clock = 0; fg_need_ms = 0; }
             stats_.fg_active = fg_active;
 
             // Pasada 2: a la ventana, centrado y sin deformar
@@ -1080,7 +1093,18 @@ void Renderer::run() {
                 double hz = stats_.refresh_hz.load();
                 sync = (fg_mode == 1 && hz > 90) ? (UINT)std::max(1L, std::lround(hz / 60.0)) : 1;
             }
+            const int64_t t_call = qpc_now();
             hr = d.swap->Present(sync, flags);
+            if (trace.on()) {
+                FgTrace::Rec tr;
+                tr.t_call = t_call;
+                tr.t_content = fg_active ? t_shown : frame.arrival;
+                tr.gen = fg_active && src_srv != d.rgb_srv && src_srv != fg.real(0) && src_srv != fg.real(1);
+                tr.fresh = fresh ? 1 : 0;
+                tr.interval = interval_ms;
+                tr.aux = trace_aux;
+                trace.after_present(d.dev, d.ctx, d.swap, src_srv, d.src_w, d.src_h, tr);
+            }
             if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
                 fail("La tarjeta gráfica se reinició; vuelve a abrir el Gaming Mode");
                 break;
@@ -1101,6 +1125,7 @@ void Renderer::run() {
                 ++stats_.presented;
             }
         }
+        trace.finish(d.ctx);
         release_dlss_targets();   // antes de soltar el dispositivo
         fsr3.shutdown();
         mvgen.release();
