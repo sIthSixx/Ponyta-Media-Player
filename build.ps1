@@ -4,7 +4,9 @@
 #   pip install -r requirements.txt pyinstaller
 #   .\build.ps1
 # La version sale de APP_VERSION en ponyta_media_player.py (o de -Version).
-param([string]$Version = '')
+# Los kits de NVIDIA (DLSS) y AMD (FSR 3) se descargan solos de sus repositorios oficiales
+# (native/fetch_sdks.ps1); con -NoSdks se compila sin ellos.
+param([string]$Version = '', [switch]$NoSdks)
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -43,6 +45,12 @@ VSVersionInfo(
 # cortaria el script aunque todo vaya bien. El resultado se comprueba con $LASTEXITCODE.
 $ErrorActionPreference = 'Continue'
 
+# Kits oficiales de NVIDIA y AMD para el Gaming Mode (no van en el repositorio por sus licencias)
+if (-not $NoSdks) {
+    & (Join-Path $PSScriptRoot 'native/fetch_sdks.ps1')
+    if (-not $?) { throw 'No se pudieron descargar los kits de NVIDIA y AMD' }
+}
+
 # Motor nativo del Gaming Mode (C++): necesita Visual Studio (o Build Tools) con C++ y CMake
 cmake -S native -B native/build -A x64
 if ($LASTEXITCODE -ne 0) { throw "CMake no pudo configurar el motor nativo (codigo $LASTEXITCODE)" }
@@ -69,5 +77,18 @@ pyinstaller --clean --noconfirm --onedir --windowed `
     --version-file "version_info.txt" `
     ponyta_media_player.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller fallo (codigo $LASTEXITCODE)" }
+
+# Licencias y creditos junto al programa (las piden NVIDIA y AMD al repartir sus bibliotecas)
+$lic = 'dist/Ponyta Media Player/licenses'
+New-Item -ItemType Directory -Force $lic | Out-Null
+Copy-Item 'LICENSE' "$lic/Ponyta_GPL-3.0.txt"
+Copy-Item 'THIRD_PARTY_NOTICES.md' "$lic/THIRD_PARTY_NOTICES.md"
+Copy-Item 'native/third_party/fsr1/license.txt' "$lic/AMD_FidelityFX_FSR1_license.txt"
+$sdkLicenses = @{
+    'native/third_party/dlss-sdk/LICENSE.txt'             = 'NVIDIA_DLSS_SDK_license.txt'
+    'native/third_party/fidelityfx-sdk/license.md'        = 'AMD_FidelityFX_SDK_license.md'
+    'native/third_party/fidelityfx-sdk/3rdpartynotice.md' = 'AMD_FidelityFX_SDK_3rdpartynotice.md'
+}
+foreach ($k in $sdkLicenses.Keys) { if (Test-Path $k) { Copy-Item $k (Join-Path $lic $sdkLicenses[$k]) } }
 
 Write-Host "`nListo: dist\Ponyta Media Player\ (version $Version; distribuye la carpeta completa)."

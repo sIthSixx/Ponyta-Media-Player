@@ -48,6 +48,18 @@ Created by **César Neftalí Ureña** — © 2026, free software under GPL v3. L
 - Three themes: **Ponyta Fuego** (fire), **Kimera Azul** (blue) and **OLED Absoluto** (pure black).
 - **Automatic updates**: on start it checks for a new version and, with one click on «Actualizar ahora», downloads it, verifies it, installs it and reopens the app. Can be turned off in Settings.
 
+### Gaming Mode (new in 2.0)
+
+Play on your PC with your console (Nintendo Switch, PlayStation, Xbox…) plugged into a USB capture card, without the odd delay of recording software.
+
+- **Automatic detection** of the capture card and of the modes it really delivers (some promise 1080p60 and give 30: Ponyta measures it and tells you).
+- **Frame generation** from 30 to 60 fps: **Galope Frame Generation**, made for Ponyta and working on any GPU, or **AMD FSR 3** (experimental). Switch engines with one click.
+- **Image quality**: **NVIDIA DLSS** and **RTX Video Super Resolution** on RTX GPUs, **AMD FSR** on any GPU, pixel-exact for retro games, or no scaling.
+- Accurate colour (BT.601/709, limited or full range), low-latency console audio and fullscreen.
+- Optional **performance and temperature** panel (GPU, CPU and memory) that only measures while it is open.
+- If the GPU can't keep up (for example a laptop on battery), Galope switches to a lighter mode on its own.
+
+
 ### Keyboard shortcuts
 
 | Key | Action |
@@ -86,7 +98,7 @@ pip install -r requirements.txt
 python ponyta_media_player.py
 ```
 
-The code is split into four files: `ponyta_media_player.py` (the app), `ponyta_icons.py` (vector icons that follow the theme colour), `ponyta_updater.py` (checks and downloads updates from GitHub Releases) and `ponyta_defaults.py` (default player on Windows).
+The code is split into `ponyta_media_player.py` (the app), `ponyta_icons.py` (vector icons that follow the theme colour), `ponyta_updater.py` (checks and downloads updates from GitHub Releases), `ponyta_defaults.py` (default player on Windows), `ponyta_gaming.py` and `ponyta_gaming_ui.py` (Gaming Mode) and `native/` (the Gaming Mode engine in C++ and Direct3D 11).
 
 ## Build
 
@@ -94,6 +106,8 @@ The code is split into four files: `ponyta_media_player.py` (the app), `ponyta_i
 pip install pyinstaller
 .\build.ps1
 ```
+
+You need **Visual Studio 2022** (or Build Tools) with C++, **CMake** and **git**. `build.ps1` downloads the official NVIDIA (DLSS) and AMD (FSR 3) SDKs by itself with `native/fetch_sdks.ps1`: they are not in the repository because of their licenses. `.\build.ps1 -NoSdks` builds without them.
 
 The result is in `dist\Ponyta Media Player\`, with the version and Kimera Studio details in the `.exe` properties. For the installer, with [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=1.1 installer.iss`.
 
@@ -120,6 +134,7 @@ GitHub Actions builds the app, checks that the `.exe` starts and plays media, cr
 | Alpha 0.4 | Media Suite: side panel, library and more tools. |
 | 1.0 Stable | Clean fullscreen, robust persistence and logs, favourites, recents, Repeat / Shuffle modes. |
 | 1.1 | Redesigned interface with vector icons and three themes; timeline thumbnails and live scrubbing; full-resolution captures; fixed resume and scene bookmarks; subtitles drawn on the video with accents; music cover art; automatic updates; high-resolution icon. |
+| 2.0 | **Gaming Mode**: play with your console and a capture card with very low delay. Galope Frame Generation and AMD FSR 3 (30 to 60 fps), NVIDIA DLSS, RTX Video Super Resolution and AMD FSR, real capture modes and an optional performance and temperature panel. |
 | 1.1.1 | Ponyta registers itself with Windows for its 33 formats («Open with» and Default apps) and adds *Herramientas → Usar Ponyta como reproductor predeterminado*. Files that an older Ponyta used to open move to the new one by themselves; if they open with another program, it asks once. Files opened by double-click go to the window that is already open. |
 
 Each source version has its own tag (`v0.1-alpha` … `v0.4-alpha`, `v1.0-stl`, `v1.0-source`): on GitHub, open the branch selector → **Tags** tab. Builds are in [Releases](../../releases).
@@ -131,10 +146,16 @@ Issues and pull requests are welcome, in English or Spanish. When reporting a bu
 ## Credits
 
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython/): interface and media engine (LGPL v3).
+- [NVIDIA DLSS](https://github.com/NVIDIA/DLSS) (NVIDIA DLSS SDK): the Gaming Mode «NVIDIA DLSS» upscaler. NVIDIA, GeForce RTX and NVIDIA DLSS are trademarks of NVIDIA Corporation.
+- [AMD FidelityFX Super Resolution 3 and 1](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (AMD FidelityFX SDK): «AMD FSR 3» frame generation and «AMD FSR» upscaling. AMD, FidelityFX and FSR are trademarks of Advanced Micro Devices, Inc.
+
+Ponyta is not affiliated with NVIDIA or AMD. Full notices are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and, in the installed app, in the `licenses` folder.
 
 ## License
 
 Released under the **GNU General Public License v3.0**. You may use, study, modify and redistribute it, as long as derivative works keep the same license and their source code open. See [`LICENSE`](LICENSE).
+
+As an additional permission (GPL v3 section 7), Ponyta may be combined with the NVIDIA DLSS SDK and the AMD FidelityFX SDK, which keep their own licenses: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Author
 

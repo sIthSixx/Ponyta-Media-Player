@@ -36,10 +36,19 @@ import ponyta_icons as icons
 import ponyta_updater as updater
 
 APP_NAME = "Ponyta Media Player"
-APP_VERSION = "1.1.1"
+APP_VERSION = "2.0"
 APP_BRAND = "Kimera Studio"
 APP_AUTHOR = "César Neftalí Ureña"
 GITHUB_REPO = "sIthSixx/Ponyta-Media-Player"
+
+
+def licenses_url():
+    """Carpeta de licencias junto al programa instalado, o el aviso de terceros en GitHub."""
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(base, "licenses")
+    if os.path.isdir(folder):
+        return QUrl.fromLocalFile(folder).toString()
+    return f"https://github.com/{GITHUB_REPO}/blob/main/THIRD_PARTY_NOTICES.md"
 APP_USER_MODEL_ID = "KimeraStudio.PonytaMediaPlayer"
 
 # ==============================================================================
@@ -2498,22 +2507,21 @@ class PonytaWindow(QMainWindow):
         lay.addLayout(top)
         body = QLabel(
             f"<p>Desarrollado por <b>{APP_AUTHOR}</b>.</p>"
-            "<p><b>Novedades de la 1.1.1</b></p>"
+            "<p><b>Novedades de la 2.0: Gaming Mode</b></p>"
             "<ul style='margin-left:-20px;'>"
-            "<li>Ponyta aparece en «Abrir con» para sus 33 formatos y se elige como "
-            "predeterminado de un clic.</li>"
-            "<li>Lo que abría una versión anterior de Ponyta pasa solo a la nueva.</li>"
-            "<li>Los archivos abiertos con doble clic van a la ventana que ya está abierta.</li>"
+            "<li>Juega en el PC con tu consola y una capturadora, con muy poco retraso.</li>"
+            "<li>Galope Frame Generation (propia de Ponyta) y AMD FSR 3: de 30 a 60 fps.</li>"
+            "<li>Reescalado con NVIDIA DLSS, RTX Video Super Resolution o AMD FSR.</li>"
+            "<li>Panel opcional de rendimiento y temperaturas.</li>"
             "</ul>"
-            "<p><b>Novedades de la 1.1</b></p>"
-            "<ul style='margin-left:-20px;'>"
-            "<li>Interfaz renovada y tres temas que ahora sí se aplican.</li>"
-            "<li>Miniatura al pasar el ratón y arrastre en vivo por la barra de tiempo.</li>"
-            "<li>Capturas al tamaño real del vídeo (ya no salen en negro).</li>"
-            "<li>«Continuar donde lo dejé» y escenas que sí saltan al momento exacto.</li>"
-            "<li>Subtítulos encima del vídeo, con tildes y ñ correctas.</li>"
-            "<li>Actualización automática desde la propia aplicación.</li>"
-            "</ul>"
+            "<p><b>Tecnología de terceros</b></p>"
+            f"<p style='color:{self.pal['muted']};'>"
+            "Usa NVIDIA DLSS (NVIDIA DLSS SDK) y AMD FidelityFX Super Resolution 3 y 1 "
+            "(AMD FidelityFX SDK), repartidos sin modificar bajo las licencias de sus dueños. "
+            "NVIDIA, GeForce RTX y NVIDIA DLSS son marcas de NVIDIA Corporation. "
+            "AMD, FidelityFX y FSR son marcas de Advanced Micro Devices, Inc. "
+            "Ponyta no está afiliado a NVIDIA ni a AMD.<br>"
+            f"<a style='color:{self.pal['accent']};' href='{licenses_url()}'>Licencias y créditos</a></p>"
             f"<p style='color:{self.pal['muted']};'>Software libre bajo licencia GPL-3.0.<br>"
             f"<a style='color:{self.pal['accent']};' href='https://github.com/{GITHUB_REPO}'>github.com/{GITHUB_REPO}</a></p>")
         body.setWordWrap(True)

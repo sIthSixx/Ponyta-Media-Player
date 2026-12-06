@@ -69,6 +69,13 @@ jobs:
       - name: Probar el motor del Gaming Mode
         run: |
           if (-not (Test-Path 'dist/Ponyta Media Player/_internal/ponyta_gaming.dll')) { throw 'El motor no esta empaquetado' }
+          # DLSS (NVIDIA) y FSR 3 (AMD) deben ir dentro, con sus licencias
+          foreach ($f in 'nvngx_dlss.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_framegeneration_dx12.dll') {
+            if (-not (Test-Path "dist/Ponyta Media Player/_internal/$f")) { throw "Falta $f en el paquete" }
+          }
+          foreach ($f in 'THIRD_PARTY_NOTICES.md', 'NVIDIA_DLSS_SDK_license.txt', 'AMD_FidelityFX_SDK_license.md', 'Ponyta_GPL-3.0.txt') {
+            if (-not (Test-Path "dist/Ponyta Media Player/licenses/$f")) { throw "Falta la licencia $f" }
+          }
           # Patron de prueba 1080p60 sin capturadora (en CI usa el renderizador por software de Windows)
           ./native/build/Release/pg_selftest.exe --pattern 4
           if ($LASTEXITCODE -ne 0) { throw "El motor del Gaming Mode fallo (codigo $LASTEXITCODE)" }

@@ -46,6 +46,18 @@ Creado por **César Neftalí Ureña** — © 2026, software libre bajo GPL v3. S
 - Tres temas: **Ponyta Fuego**, **Kimera Azul** y **OLED Absoluto**.
 - **Actualización automática**: al abrirse comprueba si hay una versión nueva y, con un clic en «Actualizar ahora», la descarga, verifica, instala y vuelve a abrir el programa. Se puede desactivar en Configuración.
 
+### Gaming Mode (nuevo en la 2.0)
+
+Juega en el PC con tu consola (Nintendo Switch, PlayStation, Xbox…) conectada a una capturadora USB, sin el retraso raro de los programas de grabación.
+
+- **Detección automática** de la capturadora y de los modos que de verdad entrega (algunas prometen 1080p a 60 y dan 30: Ponyta lo mide y te lo dice).
+- **Generación de fotogramas** para pasar de 30 a 60 fps: **Galope Frame Generation**, creada para Ponyta y válida en cualquier gráfica, o **AMD FSR 3** (experimental). Se elige el motor con un clic.
+- **Calidad de imagen**: **NVIDIA DLSS** y **RTX Video Super Resolution** en gráficas RTX, **AMD FSR** en cualquiera, píxel exacto para juegos retro, o sin reescalar.
+- Color correcto (BT.601/709, rango limitado o completo), audio de la consola con muy poco retraso y pantalla completa.
+- Panel opcional de **rendimiento y temperaturas** (gráfica, procesador y memoria), que solo mide mientras está abierto.
+- Si la gráfica no llega (por ejemplo, un portátil con batería), Galope pasa solo a un modo más ligero.
+
+
 ### Atajos de teclado
 
 | Tecla | Acción |
@@ -84,7 +96,7 @@ pip install -r requirements.txt
 python ponyta_media_player.py
 ```
 
-El código está repartido en cuatro archivos: `ponyta_media_player.py` (la aplicación), `ponyta_icons.py` (iconos vectoriales que siguen el color del tema), `ponyta_updater.py` (búsqueda y descarga de actualizaciones desde GitHub Releases) y `ponyta_defaults.py` (reproductor predeterminado en Windows).
+El código está repartido en `ponyta_media_player.py` (la aplicación), `ponyta_icons.py` (iconos vectoriales que siguen el color del tema), `ponyta_updater.py` (búsqueda y descarga de actualizaciones desde GitHub Releases), `ponyta_defaults.py` (reproductor predeterminado en Windows), `ponyta_gaming.py` y `ponyta_gaming_ui.py` (Gaming Mode) y `native/` (motor del Gaming Mode en C++ y Direct3D 11).
 
 ## Compilar
 
@@ -92,6 +104,8 @@ El código está repartido en cuatro archivos: `ponyta_media_player.py` (la apli
 pip install pyinstaller
 .\build.ps1
 ```
+
+Hace falta **Visual Studio 2022** (o Build Tools) con C++, **CMake** y **git**. `build.ps1` descarga solo los kits oficiales de NVIDIA (DLSS) y AMD (FSR 3) con `native/fetch_sdks.ps1`: no van en el repositorio por sus licencias. Con `.\build.ps1 -NoSdks` se compila sin ellos.
 
 El resultado queda en `dist\Ponyta Media Player\`, con la versión y los datos de Kimera Studio en las propiedades del `.exe`. Para el instalador, con [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=1.1 installer.iss`.
 
@@ -118,6 +132,7 @@ Desde **Actions → Compilar y publicar → Run workflow** se puede compilar de 
 | Alpha 0.4 | Media Suite: panel lateral, biblioteca y más herramientas. |
 | 1.0 Stable | Pantalla completa limpia, persistencia y logs robustos, favoritos, recientes, modos Repetir / Aleatorio. |
 | 1.1 | Interfaz renovada con iconos vectoriales y tres temas; miniatura y arrastre en vivo en la barra de tiempo; capturas a tamaño real; «continuar donde lo dejé» y escenas corregidos; subtítulos sobre el vídeo con tildes; portadas de música; actualización automática; icono en alta resolución. |
+| 2.0 | **Gaming Mode**: juega con tu consola y una capturadora con muy poco retraso. Galope Frame Generation y AMD FSR 3 (de 30 a 60 fps), NVIDIA DLSS, RTX Video Super Resolution y AMD FSR, modos de captura reales y panel opcional de rendimiento y temperaturas. |
 | 1.1.1 | Ponyta se registra en Windows para sus 33 formatos («Abrir con» y Aplicaciones predeterminadas) y añade la opción *Herramientas → Usar Ponyta como reproductor predeterminado*. Lo que abría una versión anterior de Ponyta pasa sola a la nueva; si tus archivos se abren con otro programa, lo pregunta una vez. Los archivos abiertos con doble clic van a la ventana que ya está abierta. |
 
 Cada versión del código tiene su etiqueta (`v0.1-alpha` … `v0.4-alpha`, `v1.0-stl`, `v1.0-source`): en GitHub, abre el selector de rama → pestaña **Tags**. Las compilaciones están en [Releases](../../releases).
@@ -129,10 +144,16 @@ Los *issues* y *pull requests* son bienvenidos, en español o en inglés. Si rep
 ## Créditos
 
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython/): interfaz y motor multimedia (LGPL v3).
+- [NVIDIA DLSS](https://github.com/NVIDIA/DLSS) (NVIDIA DLSS SDK): reescalado «NVIDIA DLSS» del Gaming Mode. NVIDIA, GeForce RTX y NVIDIA DLSS son marcas de NVIDIA Corporation.
+- [AMD FidelityFX Super Resolution 3 y 1](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (AMD FidelityFX SDK): generación de fotogramas «AMD FSR 3» y reescalado «AMD FSR». AMD, FidelityFX y FSR son marcas de Advanced Micro Devices, Inc.
+
+Ponyta no está afiliado a NVIDIA ni a AMD. Los avisos completos están en [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) y, en el programa instalado, en la carpeta `licenses`.
 
 ## Licencia
 
 Distribuido bajo la **GNU General Public License v3.0**. Puedes usarlo, estudiarlo, modificarlo y redistribuirlo, siempre que las versiones derivadas mantengan la misma licencia y su código abierto. Consulta [`LICENSE`](LICENSE).
+
+Como permiso adicional (sección 7 de la GPL v3), Ponyta puede combinarse con el NVIDIA DLSS SDK y el AMD FidelityFX SDK, que mantienen sus propias licencias: detalles en [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Autor
 
