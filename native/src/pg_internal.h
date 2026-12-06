@@ -146,8 +146,8 @@ struct RenderStats {
     std::atomic<int> eff_range{0}, eff_matrix{0};
     std::atomic<bool> vsr_available{false};   // la grafica admite RTX Video Super Resolution
     std::atomic<int> vsr_state{0};
-    std::atomic<bool> fg_active{false};
-    std::atomic<int> fg_engine{0};            // motor que genera: 0 Galope, 1 FSR 3, -1 FSR 3 no disponible       // se estan generando fotogramas ahora mismo
+    std::atomic<bool> fg_active{false};       // se estan generando fotogramas ahora mismo
+    std::atomic<int> fg_engine{0};            // motor que genera: 0 Galope, 1 FSR 3, -1 FSR 3 no disponible
     std::atomic<double> game_fps{0};          // fotogramas reales del juego por segundo
     std::atomic<double> fg_delay_ms{0};       // retraso que anade la interpolacion
     std::atomic<double> refresh_hz{0};        // refresco de la pantalla

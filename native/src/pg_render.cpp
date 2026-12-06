@@ -883,8 +883,7 @@ void Renderer::run() {
                 else if (sc <= 1.0) scaler = "Suave (DLSS en espera: solo actúa al agrandar la imagen)";
                 else {
                     use_dlss = true;
-                    scaler = "NVIDIA DLSS" + (dlss_mode.empty() ? std::string() : " · " + dlss_mode) +
-                             " (movimiento de Galope)";
+                    scaler = "NVIDIA DLSS" + (dlss_mode.empty() ? std::string() : " · " + dlss_mode);
                 }
             }
             if (!use_dlss && (mv_tex || dlss_out)) {   // no ocupar memoria si no se usa

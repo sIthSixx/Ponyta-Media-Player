@@ -447,7 +447,7 @@ class GamingPage(QWidget):
         self.scale_tiles = {}
         options = [(3, "AMD FSR", "Más nítido · ligero"), (1, "Suave", "El más ligero"),
                    (0, "Píxel exacto", "Para juegos retro"), (2, "RTX VSR", "NVIDIA · gasta más"),
-                   (5, "NVIDIA DLSS", "RTX · con el movimiento de Galope")]
+                   (5, "NVIDIA DLSS", "RTX · reconstruye detalle")]
         for i, (value, title, sub) in enumerate(options):
             tile = OptionTile(title, sub)
             tile.clicked.connect(lambda v=value: self._choose_scaling(4 if self.settings.get("gaming_scaling") == v else v))
@@ -458,9 +458,9 @@ class GamingPage(QWidget):
         self.scale_tiles[2].setToolTip("RTX Video Super Resolution (gráficas NVIDIA RTX). Se ve muy bien, pero hace "
                                        "trabajar mucho más a la gráfica.\nHay que activarlo también en la NVIDIA App: "
                                        "Sistema › Vídeo › Superresolución.")
-        self.scale_tiles[5].setToolTip("NVIDIA DLSS (gráficas RTX). Reconstruye detalle usando el movimiento que "
-                                       "calcula Galope.\nLa primera vez tarda un par de segundos en cargar. Usa más "
-                                       "memoria que AMD FSR (unos 400 MB).")
+        self.scale_tiles[5].setToolTip("NVIDIA DLSS (gráficas RTX). Solo agranda la imagen: no genera fotogramas.\n"
+                                       "La primera vez tarda un par de segundos en cargar. Usa más memoria que "
+                                       "AMD FSR (unos 400 MB).")
         cl.addLayout(grid)
         self.scale_live = QLabel()
         self.scale_live.setObjectName("GamingOption")
@@ -512,22 +512,31 @@ class GamingPage(QWidget):
         lab = QLabel("Motor")
         lab.setObjectName("GamingOption")
         cl.addWidget(lab)
-        self.seg_engine = self._segmented([("Galope", 0), ("AMD FSR 3 · experimental", 1)], "gaming_fg_engine",
-                                          lambda v: self._set("gaming_fg_engine", "fg_engine", v))
-        self.seg_engine.group.buttons()[0].setToolTip(
-            "Galope: creado para Ponyta. Calcula el movimiento entre dos fotogramas reales de la consola y dibuja "
-            "los de en medio. Funciona en cualquier gráfica y sirve para cualquier velocidad (30, 40, 45 fps…).")
-        self.seg_engine.group.buttons()[1].setToolTip(
-            "AMD FSR 3 (experimental): la generación de AMD, pensada para juegos que le dan la profundidad de cada "
-            "píxel. Con un vídeo no la tiene, así que puede deformar algunas zonas.\nSolo inventa el fotograma de "
-            "en medio (de 30 a 60). Usa unos 250 MB más de memoria.")
-        cl.addWidget(self.seg_engine)
+        engines = QGridLayout()
+        engines.setSpacing(8)
+        self.engine_tiles = {}
+        for i, (value, title, sub, tip) in enumerate([
+                (0, "Galope Frame Generation", "Creado para Ponyta · cualquier velocidad",
+                 "Galope Frame Generation: creado para Ponyta. Calcula el movimiento entre dos fotogramas reales de "
+                 "la consola y dibuja los de en medio. Funciona en cualquier gráfica y sirve para cualquier "
+                 "velocidad (30, 40, 45 fps…)."),
+                (1, "AMD FSR 3", "Experimental · solo de 30 a 60",
+                 "AMD FSR 3 (experimental): la generación de AMD, pensada para juegos que le dan la profundidad de "
+                 "cada píxel. Con un vídeo no la tiene, así que puede deformar algunas zonas.\nSolo inventa el "
+                 "fotograma de en medio (de 30 a 60). Usa unos 250 MB más de memoria.")]):
+            tile = OptionTile(title, sub)
+            tile.setToolTip(tip)
+            tile.clicked.connect(lambda v=value: self._choose_engine(v))
+            engines.addWidget(tile, 0, i)
+            self.engine_tiles[value] = tile
+        cl.addLayout(engines)
+        self._choose_engine(self.settings.get("gaming_fg_engine", 0), save=False)
         self.fg_live = QLabel()
         self.fg_live.setObjectName("GamingOption")
         self.fg_live.setWordWrap(True)
         cl.addWidget(self.fg_live)
         hint = QLabel("Añade unos 20 ms de retraso (medio fotograma del juego). Si el juego ya va a 60 no hace nada. "
-                      "Con RTX VSR elegido se usa AMD FSR mientras genera.")
+                      "Si en Calidad de imagen tienes RTX VSR o NVIDIA DLSS, mientras genera se usa AMD FSR.")
         hint.setObjectName("SectionHint")
         hint.setWordWrap(True)
         cl.addWidget(hint)
@@ -639,6 +648,14 @@ class GamingPage(QWidget):
         cl.addWidget(body)
         lay.addWidget(card)
         return bl
+
+    def _choose_engine(self, value, save=True):
+        if value not in self.engine_tiles:
+            value = 0
+        for v, tile in self.engine_tiles.items():
+            tile.set_selected(v == value)
+        if save:
+            self._set("gaming_fg_engine", "fg_engine", value)
 
     def _choose_scaling(self, value, save=True):
         if value not in self.scale_tiles and value != 4:
@@ -981,9 +998,9 @@ class GamingPage(QWidget):
             elif no_signal:
                 self.fg_live.setText("Esperando imagen de la consola…")
             elif s.get("fg_engine") == -1:
-                self.fg_live.setText("AMD FSR 3 no está disponible en esta gráfica: se usa Galope.")
+                self.fg_live.setText("AMD FSR 3 no está disponible en esta gráfica: se usa Galope Frame Generation.")
             elif fg_on:
-                motor = "AMD FSR 3" if s.get("fg_engine") == 1 else "Galope"
+                motor = "AMD FSR 3" if s.get("fg_engine") == 1 else "Galope Frame Generation"
                 self.fg_live.setText(f"{motor}: juego {game:.0f} fps → pantalla {self._shown_fps:.0f} fps  ·  "
                                      f"+{s.get('fg_delay_ms', 0):.0f} ms")
             else:
