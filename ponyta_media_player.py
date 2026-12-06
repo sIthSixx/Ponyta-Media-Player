@@ -347,6 +347,23 @@ QDialog QLabel#DialogTitle { font-size: 16px; font-weight: 700; }
 #GamingPanel, #GamingPanelInner { background: $surface; }
 #GamingPanel { border-left: 1px solid $border; }
 #GamingSection { color: $accent; font-size: 10px; font-weight: 700; letter-spacing: 2px; margin-top: 4px; }
+#GamingCard { background: $raised; border: 1px solid $border; border-radius: 12px; }
+QLabel#GamingCardTitle { font-size: 13px; font-weight: 700; color: $text; }
+QLabel#GamingOption { color: $text; }
+#StatTile { background: $raised; border: 1px solid $border; border-radius: 12px; }
+QLabel#StatBig { font-size: 22px; font-weight: 700; color: $text; }
+QLabel#StatUnit { font-size: 10px; color: $muted; }
+#OptionTile { background: $surface; border: 1px solid $border_hi; border-radius: 10px; }
+#OptionTile:hover { border-color: $accent_soft; }
+#OptionTile[selected="true"] { background: $accent_faint; border: 1px solid $accent; }
+QLabel#TileTitle { font-weight: 700; color: $text; }
+QLabel#TileSub { font-size: 10px; color: $muted; }
+#Segmented { background: $surface; border: 1px solid $border_hi; border-radius: 9px; }
+QPushButton#SegButton { background: transparent; border: none; border-radius: 7px; padding: 6px 4px; color: $muted; }
+QPushButton#SegButton:hover { color: $text; }
+QPushButton#SegButton:checked { background: $accent; color: $accent_text; font-weight: 600; }
+QToolButton#FoldHead { font-size: 13px; font-weight: 700; padding: 4px 0; text-align: left; }
+QToolButton#FoldHead:hover, QToolButton#FoldHead:checked { background: transparent; color: $accent; }
 QLabel#StatName { color: $muted; }
 QLabel#StatValue { color: $text; font-family: 'Cascadia Mono', 'Consolas', monospace; font-size: 11px; }
 """)

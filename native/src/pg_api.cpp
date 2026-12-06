@@ -190,7 +190,7 @@ PG_API void pg_resize(int w, int h) {
 }
 
 // Opciones: range (0 auto, 1 limitado, 2 completo), matrix (0 auto, 1 709, 2 601),
-// vsync (0/1), scaling (0 pixel exacto, 1 suave, 2 RTX VSR), volume (0-1), mute (0/1),
+// vsync (0/1), scaling (0 pixel exacto, 1 suave, 2 RTX VSR, 3 AMD FSR 1), volume (0-1), mute (0/1),
 // smooth (1 priorizar 60 fps bajando resolucion si hace falta, 0 maxima resolucion)
 PG_API void pg_set_option(const char* key, double value) {
     std::lock_guard<std::mutex> lock(g_mutex);

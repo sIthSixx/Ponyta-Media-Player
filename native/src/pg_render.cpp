@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "pg_fsr_easu.h"   // generados por fxc desde shaders/pg_fsr.hlsl (AMD FSR 1)
+#include "pg_fsr_rcas.h"
+
 namespace {
 
 // Extension del driver de NVIDIA para RTX Video Super Resolution en el procesador de video de
@@ -22,6 +25,35 @@ struct NvidiaStreamExt {
     UINT enable;
 };
 constexpr UINT kVendorNvidia = 0x10DE;
+
+// Constantes de AMD FSR 1 (mismo calculo que FsrEasuCon / FsrRcasCon de ffx_fsr1.h)
+struct FsrConstants {
+    uint32_t con0[4], con1[4], con2[4], con3[4], rcas[4];
+    int32_t origin[4];
+};
+uint32_t f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+void fsr_constants(FsrConstants& c, float in_w, float in_h, float out_w, float out_h, float sharpness_stops, int ox, int oy) {
+    c.con0[0] = f2u(in_w / out_w);
+    c.con0[1] = f2u(in_h / out_h);
+    c.con0[2] = f2u(0.5f * in_w / out_w - 0.5f);
+    c.con0[3] = f2u(0.5f * in_h / out_h - 0.5f);
+    c.con1[0] = f2u(1.f / in_w);
+    c.con1[1] = f2u(1.f / in_h);
+    c.con1[2] = f2u(1.f / in_w);
+    c.con1[3] = f2u(-1.f / in_h);
+    c.con2[0] = f2u(-1.f / in_w);
+    c.con2[1] = f2u(2.f / in_h);
+    c.con2[2] = f2u(1.f / in_w);
+    c.con2[3] = f2u(2.f / in_h);
+    c.con3[0] = f2u(0.f);
+    c.con3[1] = f2u(4.f / in_h);
+    c.con3[2] = c.con3[3] = 0;
+    c.rcas[0] = f2u(exp2f(-sharpness_stops));
+    c.rcas[1] = c.rcas[2] = c.rcas[3] = 0;   // solo los usa la version de 16 bits
+    c.origin[0] = ox;
+    c.origin[1] = oy;
+    c.origin[2] = c.origin[3] = 0;
+}
 
 struct Params {
     float coefR[4], coefG[4], coefB[4];
@@ -88,6 +120,21 @@ struct D3D {
     int vp_in_w = 0, vp_in_h = 0, vp_in_fmt = -1, vp_out_w = 0, vp_out_h = 0;
     uint64_t vin_seq = 0;
     bool vp_failed = false;
+    // AMD FSR 1: EASU escala a una textura intermedia del tamano final; RCAS la afila hacia la ventana
+    ID3D11PixelShader *ps_easu = nullptr, *ps_rcas = nullptr;
+    ID3D11Buffer* fsr_cb = nullptr;
+    ID3D11Texture2D* fsr_tex = nullptr;
+    ID3D11RenderTargetView* fsr_rtv = nullptr;
+    ID3D11ShaderResourceView* fsr_srv = nullptr;
+    int fsr_w = 0, fsr_h = 0;
+    FsrConstants fsr_c = {};
+    bool fsr_c_valid = false;
+
+    void release_fsr_target() {
+        safe_release(fsr_srv); safe_release(fsr_rtv); safe_release(fsr_tex);
+        fsr_w = fsr_h = 0;
+        fsr_c_valid = false;
+    }
 
     void release_vp() {
         safe_release(vout_view); safe_release(vin_view); safe_release(vin); safe_release(vin_stage); safe_release(vp); safe_release(vpe);
@@ -104,6 +151,8 @@ struct D3D {
     }
     void release() {
         release_vp();
+        release_fsr_target();
+        safe_release(fsr_cb); safe_release(ps_rcas); safe_release(ps_easu);
         safe_release(vctx); safe_release(vdev);
         release_source();
         safe_release(back_rtv); safe_release(cb); safe_release(linear); safe_release(point);
@@ -418,6 +467,16 @@ void Renderer::run() {
             safe_release(blob);
         }
         if (!ok) { fail("No se pudieron compilar los shaders: " + err); break; }
+        // FSR 1 ya viene compilado dentro de la DLL
+        d.dev->CreatePixelShader(g_fsr_easu, sizeof(g_fsr_easu), nullptr, &d.ps_easu);
+        d.dev->CreatePixelShader(g_fsr_rcas, sizeof(g_fsr_rcas), nullptr, &d.ps_rcas);
+        {
+            D3D11_BUFFER_DESC fb = {};
+            fb.ByteWidth = sizeof(FsrConstants);
+            fb.Usage = D3D11_USAGE_DEFAULT;   // solo cambia al cambiar de tamano
+            fb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            d.dev->CreateBuffer(&fb, nullptr, &d.fsr_cb);
+        }
         D3D11_SAMPLER_DESC smp = {};
         smp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -553,6 +612,7 @@ void Renderer::run() {
             int scaling = opts_->scaling.load();
             bool use_vsr = false;
             std::string scaler = scaling == 0 ? "Píxel exacto" : "Suave (bilineal)";
+            bool use_fsr = false;
             double sx = d.src_w ? (double)d.out_w / d.src_w : 1, sy = d.src_h ? (double)d.out_h / d.src_h : 1;
             double sc = std::min(sx, sy);
             float vw = (float)(d.src_w * sc), vh = (float)(d.src_h * sc);
@@ -568,6 +628,16 @@ void Renderer::run() {
                 } else use_vsr = true;
                 scaler = use_vsr ? "RTX Video Super Resolution" : "Suave (RTX VSR " + why + ")";
             }
+            if (scaling == 3 && have_frame) {
+                if (!d.ps_easu || !d.ps_rcas || !d.fsr_cb) scaler = "Suave (AMD FSR no disponible)";
+                else if (sc <= 1.0) scaler = "Suave (AMD FSR en espera: solo actúa al agrandar la imagen)";
+                else {
+                    use_fsr = true;
+                    scaler = "AMD FSR 1";
+                }
+            }
+            if (!use_fsr && d.fsr_tex) d.release_fsr_target();   // no ocupar memoria si no se usa
+            if (!use_vsr && d.vp) d.release_vp();
             if (scaler != scaler_shown) {
                 scaler_shown = scaler;
                 std::lock_guard<std::mutex> lock(stats_.text_mutex);
@@ -603,7 +673,62 @@ void Renderer::run() {
             float black[4] = {0, 0, 0, 1};
             d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
             if (!use_vsr) d.ctx->ClearRenderTargetView(d.back_rtv, black);
-            if (!use_vsr && have_frame && d.rgb_srv) {
+            if (use_fsr && d.rgb_srv) {
+                int fw = (int)(vw + 0.5f), fh = (int)(vh + 0.5f);
+                int ox = (int)((d.out_w - fw) / 2), oy = (int)((d.out_h - fh) / 2);
+                if (fw != d.fsr_w || fh != d.fsr_h) {   // textura intermedia: solo se recrea al cambiar de tamano
+                    d.release_fsr_target();
+                    D3D11_TEXTURE2D_DESC td = {};
+                    td.Width = (UINT)fw;
+                    td.Height = (UINT)fh;
+                    td.MipLevels = 1;
+                    td.ArraySize = 1;
+                    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    td.SampleDesc.Count = 1;
+                    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                    if (SUCCEEDED(d.dev->CreateTexture2D(&td, nullptr, &d.fsr_tex)) &&
+                        SUCCEEDED(d.dev->CreateRenderTargetView(d.fsr_tex, nullptr, &d.fsr_rtv)) &&
+                        SUCCEEDED(d.dev->CreateShaderResourceView(d.fsr_tex, nullptr, &d.fsr_srv))) {
+                        d.fsr_w = fw;
+                        d.fsr_h = fh;
+                    } else {
+                        d.release_fsr_target();
+                    }
+                }
+                FsrConstants c;
+                fsr_constants(c, (float)d.src_w, (float)d.src_h, (float)fw, (float)fh, 0.25f, ox, oy);
+                if (!d.fsr_c_valid || memcmp(&c, &d.fsr_c, sizeof(c)) != 0) {
+                    d.ctx->UpdateSubresource(d.fsr_cb, 0, nullptr, &c, 0, 0);
+                    d.fsr_c = c;
+                    d.fsr_c_valid = true;
+                }
+                if (d.fsr_tex) {
+                    // EASU: imagen nativa -> tamano final
+                    ID3D11ShaderResourceView* none = nullptr;
+                    D3D11_VIEWPORT ve = {0, 0, (float)fw, (float)fh, 0, 1};
+                    d.ctx->OMSetRenderTargets(1, &d.fsr_rtv, nullptr);
+                    d.ctx->RSSetViewports(1, &ve);
+                    d.ctx->VSSetShader(d.vs, nullptr, 0);
+                    d.ctx->PSSetShader(d.ps_easu, nullptr, 0);
+                    d.ctx->PSSetShaderResources(0, 1, &d.rgb_srv);
+                    d.ctx->PSSetSamplers(0, 1, &d.linear);
+                    d.ctx->PSSetConstantBuffers(0, 1, &d.fsr_cb);
+                    d.ctx->Draw(3, 0);
+                    d.ctx->PSSetShaderResources(0, 1, &none);
+                    // RCAS: afilado -> ventana
+                    D3D11_VIEWPORT vr = {(float)ox, (float)oy, (float)fw, (float)fh, 0, 1};
+                    d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
+                    d.ctx->RSSetViewports(1, &vr);
+                    d.ctx->PSSetShader(d.ps_rcas, nullptr, 0);
+                    d.ctx->PSSetShaderResources(0, 1, &d.fsr_srv);
+                    d.ctx->Draw(3, 0);
+                    d.ctx->PSSetShaderResources(0, 1, &none);
+                    d.ctx->PSSetConstantBuffers(0, 1, &d.cb);
+                } else {
+                    use_fsr = false;
+                }
+            }
+            if (!use_vsr && !use_fsr && have_frame && d.rgb_srv) {
                 D3D11_VIEWPORT vp = {(d.out_w - vw) * 0.5f, (d.out_h - vh) * 0.5f, vw, vh, 0, 1};
                 d.ctx->RSSetViewports(1, &vp);
                 d.ctx->VSSetShader(d.vs, nullptr, 0);
@@ -618,7 +743,7 @@ void Renderer::run() {
             if (dump_pending && stats_.presented >= 120) {   // antes de Present: luego el back buffer se descarta
                 dump_pending = false;
                 dump_backbuffer(d, dump_path);
-                if (use_vsr && d.rgb_srv) {   // el mismo fotograma con el escalado normal, para comparar
+                if ((use_vsr || use_fsr) && d.rgb_srv) {   // el mismo fotograma con el escalado normal, para comparar
                     d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
                     d.ctx->ClearRenderTargetView(d.back_rtv, black);
                     D3D11_VIEWPORT vp = {(d.out_w - vw) * 0.5f, (d.out_h - vh) * 0.5f, vw, vh, 0, 1};

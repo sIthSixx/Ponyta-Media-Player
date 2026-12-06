@@ -122,7 +122,7 @@ struct RenderOptions {
     std::atomic<int> range{0};       // 0 auto, 1 limitado (16-235), 2 completo (0-255)
     std::atomic<int> matrix{0};      // 0 auto, 1 BT.709, 2 BT.601
     std::atomic<int> vsync{1};       // 1 sin tearing, 0 latencia minima
-    std::atomic<int> scaling{1};     // 0 pixel exacto, 1 bilineal, 2 RTX Video Super Resolution (NVIDIA)
+    std::atomic<int> scaling{1};     // 0 pixel exacto, 1 bilineal, 2 RTX Video Super Resolution (NVIDIA), 3 AMD FSR 1
 };
 
 struct RenderStats {

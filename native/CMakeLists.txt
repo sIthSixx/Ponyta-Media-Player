@@ -10,13 +10,35 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # sin depender del runtime de VC
 
+# Shaders de AMD FSR 1 precompilados con fxc (del Windows SDK): sin coste de compilacion al arrancar
+set(PG_SDK_VER "${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
+find_program(PG_FXC fxc REQUIRED
+    HINTS "$ENV{WindowsSdkVerBinPath}/x64"
+          "C:/Program Files (x86)/Windows Kits/10/bin/${PG_SDK_VER}/x64")
+set(PG_GEN "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${PG_GEN}")
+set(PG_FSR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/pg_fsr.hlsl")
+set(PG_FSR_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fsr1/ffx_a.h" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fsr1/ffx_fsr1.h")
+foreach(entry easu rcas)
+    add_custom_command(
+        OUTPUT "${PG_GEN}/pg_fsr_${entry}.h"
+        COMMAND "${PG_FXC}" /nologo /T ps_5_0 /E ps_${entry} /O3 /Qstrip_reflect /Qstrip_debug
+                /I "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fsr1"
+                /Vn g_fsr_${entry} /Fh "${PG_GEN}/pg_fsr_${entry}.h" "${PG_FSR_SRC}"
+        DEPENDS "${PG_FSR_SRC}" ${PG_FSR_DEPS}
+        COMMENT "Compilando FSR 1 (${entry})")
+    list(APPEND PG_FSR_HEADERS "${PG_GEN}/pg_fsr_${entry}.h")
+endforeach()
+
 add_library(ponyta_gaming SHARED
     src/pg_api.cpp
     src/pg_devices.cpp
     src/pg_capture.cpp
     src/pg_render.cpp
     src/pg_audio.cpp
-    src/pg_shaders.cpp)
+    src/pg_shaders.cpp
+    ${PG_FSR_HEADERS})
+target_include_directories(ponyta_gaming PRIVATE "${PG_GEN}")
 target_compile_definitions(ponyta_gaming PRIVATE PG_BUILD UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(ponyta_gaming PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(ponyta_gaming PRIVATE

@@ -10,10 +10,10 @@ import logging
 import threading
 import time
 
-from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                               QScrollArea, QSizePolicy, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QObject, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, Property, Signal
+from PySide6.QtGui import QColor, QCursor, QPainter
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+                               QSizePolicy, QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 import ponyta_gaming as gaming
 import ponyta_icons as icons
@@ -23,7 +23,7 @@ GAMING_DEFAULTS = {
     "gaming_matrix": 0,      # 0 auto, 1 BT.709, 2 BT.601
     "gaming_vsync": 1,       # 1 sin tearing, 0 latencia minima
     "gaming_smooth": 1,      # 1 priorizar 60 fps, 0 maxima resolucion
-    "gaming_scaling": 1,     # 1 suave, 0 pixel exacto, 2 RTX Video Super Resolution
+    "gaming_scaling": 3,     # 3 AMD FSR 1, 1 suave, 0 pixel exacto, 2 RTX Video Super Resolution
     "gaming_volume": 100,
     "gaming_mute": False,
 }
@@ -61,6 +61,99 @@ class NativeSurface(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         self.doubleClicked.emit()
+
+
+class ToggleSwitch(QWidget):
+    """Interruptor deslizante (mas claro que una casilla)."""
+    toggled = Signal(bool)
+
+    def __init__(self, checked=False, parent=None):
+        super().__init__(parent)
+        self._checked = checked
+        self._pos = 1.0 if checked else 0.0
+        self._on, self._off, self._knob = QColor("#e8541e"), QColor("#3a3a3f"), QColor("#ffffff")
+        self.setFixedSize(40, 22)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._anim = QPropertyAnimation(self, b"knob", self)
+        self._anim.setDuration(140)
+
+    def set_colors(self, on, off, knob):
+        self._on, self._off, self._knob = QColor(on), QColor(off), QColor(knob)
+        self.update()
+
+    def isChecked(self):
+        return self._checked
+
+    def setChecked(self, on):
+        if on != self._checked:
+            self._checked = on
+            self._anim.stop()
+            self._anim.setEndValue(1.0 if on else 0.0)
+            self._anim.start()
+            self.toggled.emit(on)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setChecked(not self._checked)
+
+    def _get_knob(self):
+        return self._pos
+
+    def _set_knob(self, v):
+        self._pos = v
+        self.update()
+
+    knob = Property(float, _get_knob, _set_knob)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        c = QColor(self._off)
+        on = QColor(self._on)
+        t = self._pos
+        c.setRgbF(c.redF() + (on.redF() - c.redF()) * t, c.greenF() + (on.greenF() - c.greenF()) * t,
+                  c.blueF() + (on.blueF() - c.blueF()) * t)
+        p.setBrush(c)
+        r = QRectF(0, 0, self.width(), self.height())
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        d = r.height() - 6
+        p.setBrush(self._knob)
+        p.drawEllipse(QRectF(3 + (r.width() - d - 6) * t, 3, d, d))
+
+
+class OptionTile(QFrame):
+    """Mosaico seleccionable con titulo y una linea de descripcion."""
+    clicked = Signal()
+
+    def __init__(self, title, subtitle, parent=None):
+        super().__init__(parent)
+        self.setObjectName("OptionTile")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setProperty("selected", False)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(1)
+        t = QLabel(title)
+        t.setObjectName("TileTitle")
+        sub = QLabel(subtitle)
+        sub.setObjectName("TileSub")
+        sub.setWordWrap(True)
+        for w in (t, sub):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            lay.addWidget(w)
+
+    def set_selected(self, on):
+        self.setProperty("selected", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        for child in self.findChildren(QLabel):
+            child.style().unpolish(child)
+            child.style().polish(child)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
 
 
 class _Bridge(QObject):
@@ -183,103 +276,180 @@ class GamingPage(QWidget):
         body.addWidget(self.panel)
         root.addLayout(body, 1)
 
-    def _section(self, lay, text):
-        lab = QLabel(text.upper())
-        lab.setObjectName("GamingSection")
-        lay.addSpacing(6)
-        lay.addWidget(lab)
+    # ------------------------------------------------------------------ panel de ajustes
+    def _card(self, lay, title, subtitle=""):
+        """Tarjeta con titulo; devuelve el layout donde van sus controles."""
+        card = QFrame()
+        card.setObjectName("GamingCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 12, 14, 14)
+        cl.setSpacing(8)
+        head = QLabel(title)
+        head.setObjectName("GamingCardTitle")
+        cl.addWidget(head)
+        if subtitle:
+            sub = QLabel(subtitle)
+            sub.setObjectName("SectionHint")
+            sub.setWordWrap(True)
+            cl.addWidget(sub)
+        lay.addWidget(card)
+        return cl
 
-    def _combo(self, items, key, option):
-        c = QComboBox()
-        c.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    def _segmented(self, items, key, on_change):
+        """Botones unidos (como un interruptor de varias posiciones)."""
+        box = QFrame()
+        box.setObjectName("Segmented")
+        hl = QHBoxLayout(box)
+        hl.setContentsMargins(3, 3, 3, 3)
+        hl.setSpacing(2)
+        group = QButtonGroup(box)
+        group.setExclusive(True)
+        current = self.settings.get(key)
         for text, value in items:
-            c.addItem(text, value)
-        idx = c.findData(self.settings.get(key))
-        c.setCurrentIndex(max(0, idx))
-        c.currentIndexChanged.connect(lambda _i, c=c, key=key, option=option: self._set(key, option, c.currentData()))
-        return c
+            b = QPushButton(text)
+            b.setObjectName("SegButton")
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setChecked(value == current)
+            b.setProperty("value", value)
+            group.addButton(b)
+            hl.addWidget(b, 1)
+        group.buttonClicked.connect(lambda b: on_change(b.property("value")))
+        box.group = group
+        return box
+
+    def _switch_row(self, text, hint, key, on_change):
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        texts = QVBoxLayout()
+        texts.setSpacing(1)
+        t = QLabel(text)
+        t.setObjectName("GamingOption")
+        texts.addWidget(t)
+        if hint:
+            h = QLabel(hint)
+            h.setObjectName("SectionHint")
+            h.setWordWrap(True)
+            texts.addWidget(h)
+        sw = ToggleSwitch(bool(self.settings.get(key)))
+        sw.toggled.connect(on_change)
+        row.addLayout(texts, 1)
+        row.addWidget(sw, 0, Qt.AlignmentFlag.AlignTop)
+        return row, sw
 
     def _build_panel(self):
         panel = QFrame()
         panel.setObjectName("GamingPanel")
-        panel.setFixedWidth(320)
+        panel.setFixedWidth(340)
         outer = QVBoxLayout(panel)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inner = QWidget()
         inner.setObjectName("GamingPanelInner")
         lay = QVBoxLayout(inner)
-        lay.setContentsMargins(18, 12, 18, 18)
-        lay.setSpacing(8)
+        lay.setContentsMargins(14, 14, 14, 18)
+        lay.setSpacing(12)
 
-        self._section(lay, "Imagen")
-        lay.addWidget(QLabel("Rango de color"))
-        self.cmb_range = self._combo([("Automático (medido en la señal)", 0), ("Limitado (16–235)", 1),
-                                      ("Completo (0–255)", 2)], "gaming_range", "range")
-        lay.addWidget(self.cmb_range)
-        lay.addWidget(QLabel("Matriz de color"))
-        self.cmb_matrix = self._combo([("Automática", 0), ("BT.709 (HD)", 1), ("BT.601 (SD / JPEG)", 2)],
-                                      "gaming_matrix", "matrix")
-        lay.addWidget(self.cmb_matrix)
-        lay.addWidget(QLabel("Escalado"))
-        self.cmb_scaling = self._combo([("Suave", 1), ("Píxel exacto", 0),
-                                         ("RTX Video Super Resolution (NVIDIA)", 2)], "gaming_scaling", "scaling")
-        lay.addWidget(self.cmb_scaling)
-        hint = QLabel("RTX Video Super Resolution mejora la imagen al agrandarla (gráficas RTX). Actívalo también "
-                      "en la NVIDIA App: Sistema › Vídeo › Superresolución.")
-        hint.setObjectName("SectionHint")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-        hint = QLabel("Si los negros se ven grises o las sombras se pierden, prueba a cambiar el rango de color. "
-                      "Puedes compararlo con la tele a través del HDMI OUT de la capturadora.")
-        hint.setObjectName("SectionHint")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
+        # Cifras en vivo
+        tiles = QHBoxLayout()
+        tiles.setSpacing(8)
+        self.live = {}
+        for key, unit in (("fps", "fps"), ("lat", "ms de retraso"), ("res", "resolución")):
+            t = QFrame()
+            t.setObjectName("StatTile")
+            tl = QVBoxLayout(t)
+            tl.setContentsMargins(10, 8, 10, 8)
+            tl.setSpacing(0)
+            v = QLabel("—")
+            v.setObjectName("StatBig")
+            u = QLabel(unit)
+            u.setObjectName("StatUnit")
+            tl.addWidget(v)
+            tl.addWidget(u)
+            tiles.addWidget(t, 1)
+            self.live[key] = v
+        lay.addLayout(tiles)
 
-        self._section(lay, "Latencia")
-        lay.addWidget(QLabel("Prioridad"))
-        self.cmb_smooth = QComboBox()
-        self.cmb_smooth.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        for text, value in [("Fluidez (60 fps)", 1), ("Nitidez (máxima resolución)", 0)]:
-            self.cmb_smooth.addItem(text, value)
-        self.cmb_smooth.setCurrentIndex(max(0, self.cmb_smooth.findData(self.settings.get("gaming_smooth", 1))))
-        self.cmb_smooth.currentIndexChanged.connect(self._on_smooth)
-        lay.addWidget(self.cmb_smooth)
-        hint = QLabel("Algunas capturadoras anuncian 1080p a 60 fps pero solo dan 30. En «Fluidez», Ponyta lo "
-                      "detecta y baja la resolución lo justo para ir a 60.")
-        hint.setObjectName("SectionHint")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-        self.chk_vsync = QCheckBox("Sin tearing (sincronización vertical)")
-        self.chk_vsync.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.chk_vsync.setChecked(bool(self.settings.get("gaming_vsync", 1)))
-        self.chk_vsync.toggled.connect(lambda on: self._set("gaming_vsync", "vsync", 1 if on else 0))
-        lay.addWidget(self.chk_vsync)
-        hint = QLabel("Desactívalo para la latencia mínima. Puede verse una línea de corte si tu pantalla "
-                      "no tiene G-Sync / FreeSync.")
-        hint.setObjectName("SectionHint")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
+        # Escalado: mosaicos que se eligen con un clic
+        cl = self._card(lay, "Calidad de imagen", "Cómo se agranda la imagen de la consola hasta tu pantalla.")
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self.scale_tiles = {}
+        options = [(3, "AMD FSR", "Más nítido · ligero"), (1, "Suave", "El más ligero"),
+                   (0, "Píxel exacto", "Para juegos retro"), (2, "RTX VSR", "NVIDIA · gasta más")]
+        for i, (value, title, sub) in enumerate(options):
+            tile = OptionTile(title, sub)
+            tile.clicked.connect(lambda v=value: self._choose_scaling(v))
+            grid.addWidget(tile, i // 2, i % 2)
+            self.scale_tiles[value] = tile
+        self.scale_tiles[3].setToolTip("AMD FidelityFX Super Resolution 1: bordes más definidos casi sin gasto. "
+                                       "Funciona en cualquier gráfica.")
+        self.scale_tiles[2].setToolTip("RTX Video Super Resolution (gráficas NVIDIA RTX). Se ve muy bien, pero hace "
+                                       "trabajar mucho más a la gráfica.\nHay que activarlo también en la NVIDIA App: "
+                                       "Sistema › Vídeo › Superresolución.")
+        cl.addLayout(grid)
+        self._choose_scaling(self.settings.get("gaming_scaling", 3), save=False)
 
-        self._section(lay, "Audio")
+        # Fluidez
+        cl = self._card(lay, "Fluidez")
+        self.seg_smooth = self._segmented([("60 fps", 1), ("Máxima resolución", 0)], "gaming_smooth", self._on_smooth)
+        cl.addWidget(self.seg_smooth)
+        hint = QLabel("Si tu capturadora no llega a 60 fps a 1080p, Ponyta baja la resolución lo justo para ir fluido.")
+        hint.setObjectName("SectionHint")
+        hint.setWordWrap(True)
+        cl.addWidget(hint)
+        row, self.sw_vsync = self._switch_row("Sin cortes en la imagen", "Apágalo para el mínimo retraso posible.",
+                                              "gaming_vsync",
+                                              lambda on: self._set("gaming_vsync", "vsync", 1 if on else 0))
+        cl.addLayout(row)
+
+        # Audio
+        cl = self._card(lay, "Audio de la consola")
         row = QHBoxLayout()
+        row.setSpacing(10)
+        self.vol_icon = QLabel()
+        self.vol_icon.setFixedSize(18, 18)
         self.vol = QSlider(Qt.Orientation.Horizontal)
+        self.vol.setObjectName("GamingVolume")
         self.vol.setRange(0, 100)
         self.vol.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.vol.setValue(int(self.settings.get("gaming_volume", 100)))
         self.vol.valueChanged.connect(self._on_volume)
+        self.vol.sliderReleased.connect(self.window.save_settings)
         self.vol_label = QLabel(f"{self.vol.value()} %")
-        self.vol_label.setFixedWidth(40)
+        self.vol_label.setObjectName("StatUnit")
+        self.vol_label.setFixedWidth(38)
+        self.vol_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.vol_icon)
         row.addWidget(self.vol, 1)
         row.addWidget(self.vol_label)
-        lay.addLayout(row)
+        cl.addLayout(row)
 
-        self._section(lay, "Rendimiento")
+        # Color (avanzado, plegado)
+        cl = self._fold(lay, "Color", "Normalmente se acierta solo. Cámbialo si los negros se ven grises o "
+                                      "las sombras se pierden (compáralo con la tele por el HDMI OUT).")
+        lab = QLabel("Rango")
+        lab.setObjectName("GamingOption")
+        cl.addWidget(lab)
+        self.seg_range = self._segmented([("Auto", 0), ("Limitado", 1), ("Completo", 2)], "gaming_range",
+                                         lambda v: self._set("gaming_range", "range", v))
+        cl.addWidget(self.seg_range)
+        lab = QLabel("Matriz")
+        lab.setObjectName("GamingOption")
+        cl.addWidget(lab)
+        self.seg_matrix = self._segmented([("Auto", 0), ("BT.709", 1), ("BT.601", 2)], "gaming_matrix",
+                                          lambda v: self._set("gaming_matrix", "matrix", v))
+        cl.addWidget(self.seg_matrix)
+
+        # Detalles tecnicos (plegado)
+        cl = self._fold(lay, "Detalles técnicos")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(5)
+        grid.setVerticalSpacing(6)
         self.stat_labels = {}
         rows = [("device", "Capturadora"), ("signal", "Señal"), ("format", "Formato"), ("fps", "Fotogramas"),
                 ("latency", "Retraso de Ponyta"), ("color", "Color"), ("scaler", "Escalado"), ("adapter", "Gráfica"),
@@ -295,16 +465,61 @@ class GamingPage(QWidget):
             grid.addWidget(value, i, 1)
             self.stat_labels[key] = value
         grid.setColumnStretch(1, 1)
-        lay.addLayout(grid)
-        hint = QLabel("«Retraso de Ponyta» es lo que tarda el fotograma desde que sale de la capturadora hasta "
-                      "la pantalla. La capturadora y el monitor añaden lo suyo.")
+        cl.addLayout(grid)
+        hint = QLabel("«Retraso de Ponyta» es lo que tarda cada fotograma desde la capturadora hasta la pantalla. "
+                      "La capturadora y el monitor añaden lo suyo.")
         hint.setObjectName("SectionHint")
         hint.setWordWrap(True)
-        lay.addWidget(hint)
+        cl.addWidget(hint)
+
         lay.addStretch(1)
         scroll.setWidget(inner)
         outer.addWidget(scroll)
         return panel
+
+    def _fold(self, lay, title, hint=""):
+        """Tarjeta plegable para lo que casi nunca hace falta tocar."""
+        card = QFrame()
+        card.setObjectName("GamingCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 8, 14, 8)
+        cl.setSpacing(8)
+        head = QToolButton()
+        head.setObjectName("FoldHead")
+        head.setText(title)
+        head.setCheckable(True)
+        head.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        head.setArrowType(Qt.ArrowType.RightArrow)
+        head.setCursor(Qt.CursorShape.PointingHandCursor)
+        head.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        head.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        body = QWidget()
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 6)
+        bl.setSpacing(8)
+        if hint:
+            h = QLabel(hint)
+            h.setObjectName("SectionHint")
+            h.setWordWrap(True)
+            bl.addWidget(h)
+        body.hide()
+
+        def toggle(on):
+            body.setVisible(on)
+            head.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        head.toggled.connect(toggle)
+        cl.addWidget(head)
+        cl.addWidget(body)
+        lay.addWidget(card)
+        return bl
+
+    def _choose_scaling(self, value, save=True):
+        if value not in self.scale_tiles:
+            value = 3
+        for v, tile in self.scale_tiles.items():
+            tile.set_selected(v == value)
+        if save:
+            self._set("gaming_scaling", "scaling", value)
 
     def set_theme(self, pal):
         self.pal = pal
@@ -313,6 +528,9 @@ class GamingPage(QWidget):
         self.btn_settings.setIcon(icons.icon("settings", pal["text"]))
         self.btn_exit.setIcon(icons.icon("exit", pal["text"]))
         self.msg_icon.setPixmap(icons.pixmap("gamepad", pal["dim"], 96))
+        self.vol_icon.setPixmap(icons.pixmap("volume", pal["muted"], 36).scaled(
+            18, 18, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.sw_vsync.set_colors(pal["accent"], pal["border_hi"], "#ffffff")
         self._update_mute_icon()
         self._update_fs_icon()
 
@@ -345,8 +563,10 @@ class GamingPage(QWidget):
         e.set_option("volume", self.settings["gaming_volume"] / 100.0)
         e.set_option("mute", 1 if self.settings["gaming_mute"] else 0)
 
-    def _on_smooth(self, _index):
-        self.settings["gaming_smooth"] = self.cmb_smooth.currentData()
+    def _on_smooth(self, value):
+        if value == self.settings.get("gaming_smooth"):
+            return
+        self.settings["gaming_smooth"] = value
         self.window.save_settings()
         if self.running:   # el modo de captura se elige al arrancar: se reinicia la captura
             self.stats_timer.stop()
@@ -471,6 +691,9 @@ class GamingPage(QWidget):
         else:
             self.status.setText(f"{s.get('device', '')}  ·  {res}  ·  {self._fps:.0f} fps  ·  {lat:.1f} ms")
         if self.panel.isVisible():
+            self.live["fps"].setText("—" if no_signal else f"{self._fps:.0f}")
+            self.live["lat"].setText(f"{lat:.1f}")
+            self.live["res"].setText(f"{s['height']}p" if s.get("height") else "—")
             L = self.stat_labels
             L["device"].setText(s.get("device", "—"))
             L["signal"].setText("Sin señal" if no_signal else f"{res} a {s.get('fps_nominal', 0):.0f} Hz")
