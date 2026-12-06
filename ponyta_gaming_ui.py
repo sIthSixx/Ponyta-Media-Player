@@ -247,6 +247,7 @@ class GamingPage(QWidget):
         self._last_move = 0.0
         self.bridge = _Bridge()
         self.bridge.started.connect(self._on_started)
+        self._perf_wanted = False
         self.perf_timer = QTimer(self)   # solo corre con el panel abierto y la opcion encendida
         self.perf_timer.setInterval(1000)
         self.perf_timer.timeout.connect(self._perf_tick)
@@ -913,9 +914,17 @@ class GamingPage(QWidget):
                 and self.engine is not None and self.engine.available)
         if want and not self.perf_timer.isActive():
             # Abrir NVML y los contadores tarda ~0,2 s: se hace aparte para no congelar la ventana
-            threading.Thread(target=self.engine.perf, daemon=True).start()
+            engine = self.engine
+
+            def warm_up():
+                engine.perf()
+                if not self._perf_wanted:   # se apago mientras arrancaba: no dejarlo abierto
+                    engine.perf_stop()
+            self._perf_wanted = True
+            threading.Thread(target=warm_up, daemon=True).start()
             self.perf_timer.start()
         elif not want and self.perf_timer.isActive():
+            self._perf_wanted = False
             self.perf_timer.stop()
             self.engine.perf_stop()   # suelta NVML y los contadores de Windows
 
