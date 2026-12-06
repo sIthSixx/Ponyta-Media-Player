@@ -18,7 +18,7 @@
 ---
 
 Ponyta Media Player (called *Ponyta Provit* inside the app) is a lightweight player built with Python and Qt (PySide6). Drag your files onto the window, organise them in a playlist and bookmark scenes to jump back to them any time.
-Created by **César Neftalí Ureña** — © 2026, free software under GPL v3. Label: Quimera Studio.
+Created by **César Neftalí Ureña** — © 2026, free software under GPL v3. Label: Kimera Studio.
 
 > The interface is in Spanish.
 
