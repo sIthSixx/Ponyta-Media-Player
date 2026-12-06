@@ -78,6 +78,16 @@ pyinstaller --clean --noconfirm --onedir --windowed `
     ponyta_media_player.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller fallo (codigo $LASTEXITCODE)" }
 
+# Las DLL de AMD FSR 3 piden MSVCP140.dll (runtime de C++). PyInstaller solo la deja dentro de
+# PySide6/, asi que se pone tambien junto al motor: asi FSR 3 funciona en PCs sin el
+# "Visual C++ Redistributable" instalado.
+$internal = 'dist/Ponyta Media Player/_internal'
+if ((Test-Path "$internal/amd_fidelityfx_loader_dx12.dll") -and -not (Test-Path "$internal/MSVCP140.dll")) {
+    $msvcp = Get-ChildItem -Path $internal -Recurse -Filter 'MSVCP140.dll' | Select-Object -First 1
+    if ($msvcp) { Copy-Item $msvcp.FullName "$internal/MSVCP140.dll" }
+    else { Write-Warning 'No se encontro MSVCP140.dll para FSR 3' }
+}
+
 # Licencias y creditos junto al programa (las piden NVIDIA y AMD al repartir sus bibliotecas)
 $lic = 'dist/Ponyta Media Player/licenses'
 New-Item -ItemType Directory -Force $lic | Out-Null
