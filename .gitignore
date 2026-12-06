@@ -12,6 +12,8 @@ Output/
 *.spec
 *.exe
 *.zip
+version_info.txt
+selftest.wav
 
 # Datos de uso del reproductor (contienen rutas personales: nunca subirlos)
 ponyta*.json

@@ -4,7 +4,7 @@
 
 # Ponyta Media Player
 
-**Reproductor multimedia de escritorio para video y audio, con playlist, marcadores de escena, subtítulos y captura de fotogramas.**
+**Reproductor de vídeo, música e imágenes para Windows, con miniaturas en la barra de tiempo, escenas, subtítulos, capturas a tamaño real y actualización automática.**
 
 ![Licencia: GPL v3](https://img.shields.io/badge/licencia-GPLv3-blue.svg)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
@@ -17,54 +17,61 @@
 
 ---
 
-Ponyta Media Player (dentro del programa: *Ponyta Provit*) es un reproductor ligero hecho con Python y Qt (PySide6). Abre tus archivos arrastrándolos a la ventana, organízalos en una playlist y marca escenas para volver a ellas cuando quieras.
+Ponyta Media Player es un reproductor hecho con Python y Qt (PySide6). Abre tus archivos o carpetas arrastrándolos a la ventana, organízalos en listas y marca escenas para volver a ellas cuando quieras.
 Creado por **César Neftalí Ureña** — © 2026, software libre bajo GPL v3. Sello: Kimera Studio.
 
 ## Características
 
 **Reproducción**
-- Video y audio con los códecs que ofrece Qt Multimedia en Windows.
-- Arrastrar y soltar archivos en la ventana.
-- Velocidad de reproducción ajustable.
-- Modos **Normal / Repetir / Aleatorio**.
-- **Pantalla completa** limpia (F11 o F) con controles flotantes que aparecen al pasar el ratón.
-- Recuerda por dónde ibas en cada archivo.
+- Vídeo, audio e imágenes con el motor FFmpeg de Qt Multimedia (MP4, MKV, AVI, MOV, WebM, MP3, FLAC, WAV, OGG, Opus…). Probado hasta 4K.
+- **Barra de tiempo con miniatura** al pasar el ratón y **arrastre en vivo**: la imagen se mueve mientras arrastras. Un clic salta justo a ese punto.
+- **Continúa donde lo dejaste** en cada vídeo o canción.
+- Modos **En orden / Repetir lista / Repetir uno / Aleatorio**.
+- Velocidad de 0.25× a 2×.
+- **Pantalla completa** limpia (F o doble clic) con controles translúcidos que aparecen al mover el ratón y se esconden solos, junto con el cursor.
+- Música con **portada, título y artista** del archivo.
+- Los vídeos grabados en vertical con el móvil se muestran en vertical.
 
-**Organización** (panel lateral con pestañas)
-- 📑 **Playlist**
-- 📌 **Favoritos**
-- ⭐ **Escenas**: marcadores de momentos concretos (Ctrl+B).
-- 🎬 **Biblioteca**
+**Organización** (panel lateral)
+- **Lista** de reproducción reordenable arrastrando, con menú de clic derecho.
+- **Favoritos** (botón de estrella o Ctrl+D).
+- **Escenas**: marcadores que saltan al segundo exacto (Ctrl+B).
+- **Biblioteca**: escanea carpetas completas.
 - Menú de archivos recientes.
 
 **Herramientas**
-- Subtítulos **.srt**.
-- **Captura de fotograma** a imagen (Ctrl+S), en la carpeta que elijas.
-- Ventana de **información multimedia** (Ctrl+I).
-- Temas **Oscuro Industrial (Quimera)** y **OLED Absoluto**.
+- Subtítulos **.srt** dibujados sobre el vídeo, con tildes y ñ correctas aunque el archivo venga en la codificación antigua de Windows. Se cargan solos si se llaman igual que el vídeo.
+- **Captura de fotograma** a resolución real (Ctrl+S), en `Imágenes\Ponyta Media Player` o la carpeta que elijas.
+- **Información del archivo** (Ctrl+I): resolución, códecs, duración, fotogramas por segundo.
+- Tres temas: **Ponyta Fuego**, **Kimera Azul** y **OLED Absoluto**.
+- **Actualización automática**: al abrirse comprueba si hay una versión nueva y, con un clic en «Actualizar ahora», la descarga, verifica, instala y vuelve a abrir el programa. Se puede desactivar en Configuración.
 
 ### Atajos de teclado
 
 | Tecla | Acción |
 |---|---|
 | `Espacio` | Reproducir / pausar |
-| `F` / `F11` | Pantalla completa |
-| `M` | Silenciar |
-| `←` `→` | Retroceder / avanzar |
+| `F` / `F11` / doble clic | Pantalla completa (`Esc` para salir) |
+| `←` `→` | Retroceder / avanzar 5 s (`Shift` = 30 s) |
 | `↑` `↓` | Subir / bajar volumen |
-| `Ctrl+O` | Abrir archivo |
+| `M` | Silenciar |
+| `C` | Mostrar / ocultar subtítulos |
+| `Re Pág` / `Av Pág` | Anterior / siguiente |
+| `Ctrl+R` | Cambiar modo de reproducción |
+| `Ctrl+O` | Abrir archivos (`Ctrl+Shift+O`: carpeta) |
 | `Ctrl+S` | Capturar fotograma |
-| `Ctrl+B` | Añadir marcador de escena |
-| `Ctrl+I` | Información multimedia |
+| `Ctrl+B` | Marcar escena |
+| `Ctrl+D` | Añadir / quitar de favoritos |
+| `Ctrl+I` | Información del archivo |
 
-## Descargar (Windows)
+## Descargar (Windows 10/11, 64 bits)
 
 En [**Releases**](../../releases) hay dos opciones:
 
-- **Instalador**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Lo ejecutas y crea el acceso directo.
-- **Portable**: `Ponyta_Media_Player_vX.Y_Portable.zip`. Descomprímelo y abre el `.exe` de la carpeta (`Ponyta Media Player.exe`; en la v1.0 se llama `PPMP v1.exe`), sin instalar nada.
+- **Instalador**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Crea los accesos directos y permite la actualización automática. Si tienes la v1.0 instalada, la sustituye (tus listas y ajustes se conservan).
+- **Portable**: `Ponyta_Media_Player_vX.Y_Portable.zip`. Descomprímelo y abre `Ponyta Media Player.exe`, sin instalar nada. Avisa de las versiones nuevas, pero se actualiza descargando el zip a mano.
 
-Tus listas, favoritos, marcadores e historial se guardan en `%LOCALAPPDATA%\QuimeraStudio\PonytaMediaPlayer`.
+Tus listas, favoritos, escenas e historial se guardan en `%LOCALAPPDATA%\QuimeraStudio\PonytaMediaPlayer` (la carpeta conserva el nombre de la v1.0 para no perder nada).
 
 ## Ejecutar desde el código
 
@@ -77,6 +84,8 @@ pip install -r requirements.txt
 python ponyta_media_player.py
 ```
 
+El código está repartido en tres archivos: `ponyta_media_player.py` (la aplicación), `ponyta_icons.py` (iconos vectoriales que siguen el color del tema) y `ponyta_updater.py` (búsqueda y descarga de actualizaciones desde GitHub Releases).
+
 ## Compilar
 
 ```powershell
@@ -84,16 +93,19 @@ pip install pyinstaller
 .\build.ps1
 ```
 
-El resultado queda en `dist\Ponyta Media Player\`. Para el instalador, con [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=1.1 installer.iss`.
+El resultado queda en `dist\Ponyta Media Player\`, con la versión y los datos de Kimera Studio en las propiedades del `.exe`. Para el instalador, con [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=1.1 installer.iss`.
 
-### Compilación automática en GitHub
+### Publicar una versión nueva
 
-Al subir una etiqueta de versión, GitHub Actions compila el programa, crea el instalador y el zip portable y los publica en Releases:
+1. Cambia `APP_VERSION` en `ponyta_media_player.py` (por ejemplo a `"1.2"`).
+2. Sube la etiqueta con ese mismo número:
 
 ```powershell
-git tag v1.1
-git push origin v1.1
+git tag v1.2
+git push origin v1.2
 ```
+
+GitHub Actions compila el programa, comprueba que el `.exe` arranca y reproduce, crea el instalador y el zip portable y los publica en Releases. Desde ese momento, quien tenga Ponyta instalado verá el aviso «Ponyta 1.2 ya está disponible».
 
 Desde **Actions → Compilar y publicar → Run workflow** se puede compilar de prueba: los archivos quedan como artefacto descargable 3 días, sin publicar nada.
 
@@ -105,6 +117,7 @@ Desde **Actions → Compilar y publicar → Run workflow** se puede compilar de 
 | Alpha 0.2 – 0.3 | Nace *Ponyta Provit*: reproductor multimedia avanzado. |
 | Alpha 0.4 | Media Suite: panel lateral, biblioteca y más herramientas. |
 | 1.0 Stable | Pantalla completa limpia, persistencia y logs robustos, favoritos, recientes, modos Repetir / Aleatorio. |
+| 1.1 | Interfaz renovada con iconos vectoriales y tres temas; miniatura y arrastre en vivo en la barra de tiempo; capturas a tamaño real; «continuar donde lo dejé» y escenas corregidos; subtítulos sobre el vídeo con tildes; portadas de música; actualización automática; icono en alta resolución. |
 
 Cada versión del código tiene su etiqueta (`v0.1-alpha` … `v0.4-alpha`, `v1.0-stl`, `v1.0-source`): en GitHub, abre el selector de rama → pestaña **Tags**. Las compilaciones están en [Releases](../../releases).
 

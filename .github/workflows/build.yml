@@ -1,7 +1,8 @@
 # Compila Ponyta Media Player en Windows y lo publica en Releases.
 #
-# - Al subir una etiqueta vX.Y (git tag v1.1 && git push origin v1.1) compila y adjunta
+# - Al subir una etiqueta vX.Y (git tag v1.2 && git push origin v1.2) compila y adjunta
 #   el instalador y el zip portable al Release de esa etiqueta (lo crea si no existe).
+#   La etiqueta debe coincidir con APP_VERSION de ponyta_media_player.py.
 # - "Run workflow" en la pestana Actions compila para probar y deja los archivos
 #   como artefacto descargable durante 3 dias, sin publicar nada.
 name: Compilar y publicar
@@ -24,6 +25,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Comprobar version
+        id: ver
+        run: |
+          $code = (Select-String -Path ponyta_media_player.py -Pattern '^APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME.TrimStart('v')
+            if ($tag -ne $code) { throw "La etiqueta v$tag no coincide con APP_VERSION = $code" }
+            $label = $tag
+          } else {
+            $label = "test-$($env:GITHUB_SHA.Substring(0,7))"
+          }
+          "code=$code" >> $env:GITHUB_OUTPUT
+          "label=$label" >> $env:GITHUB_OUTPUT
+          Write-Host "APP_VERSION $code -> archivos con '$label'"
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -34,12 +50,26 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
 
       - name: Compilar
-        run: ./build.ps1
+        run: ./build.ps1 -Version '${{ steps.ver.outputs.code }}'
+
+      - name: Probar el ejecutable
+        run: |
+          python -c "import wave, struct; w = wave.open('selftest.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050); w.writeframes(struct.pack('<h', 0) * 44100); w.close()"
+          $env:PONYTA_SELFTEST = '1'
+          $exe = Resolve-Path 'dist/Ponyta Media Player/Ponyta Media Player.exe'
+          $p = Start-Process $exe -ArgumentList "`"$((Resolve-Path selftest.wav).Path)`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'El programa no se cerro solo' }
+          $log = Join-Path $env:LOCALAPPDATA 'QuimeraStudio/PonytaMediaPlayer/ponyta.log'
+          Get-Content $log -Tail 20
+          if ($p.ExitCode -ne 0) { throw "La prueba del ejecutable fallo (codigo $($p.ExitCode))" }
+          if (-not (Select-String -Path $log -Pattern 'SELFTEST OK' -Quiet)) { throw 'El registro no confirma la prueba' }
+          $v = (Get-Item $exe).VersionInfo
+          Write-Host "Version del .exe: $($v.FileVersion)  |  $($v.CompanyName)  |  $($v.ProductName)"
 
       - name: Instalador y zip portable
         id: pack
         run: |
-          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "test-$($env:GITHUB_SHA.Substring(0,7))" }
+          $ver = '${{ steps.ver.outputs.label }}'
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
