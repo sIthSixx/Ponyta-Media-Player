@@ -63,6 +63,7 @@ int main(int argc, char** argv) {
     if (argc > 3 && strcmp(argv[3], "--novsync") == 0) pg_set_option("vsync", 0);
     if (const char* sc = getenv("PG_SCALING")) pg_set_option("scaling", atof(sc));
     if (const char* fg = getenv("PG_FRAMEGEN")) pg_set_option("framegen", atof(fg));
+    if (const char* fe = getenv("PG_FG_ENGINE")) pg_set_option("fg_engine", atof(fe));
     if (const char* sm = getenv("PG_SMOOTH")) pg_set_option("smooth", atof(sm));
     if (r != 0) {
         char err[512];

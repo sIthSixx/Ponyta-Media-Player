@@ -191,7 +191,7 @@ PG_API void pg_resize(int w, int h) {
 
 // Opciones: range (0 auto, 1 limitado, 2 completo), matrix (0 auto, 1 709, 2 601),
 // vsync (0/1), scaling (0 pixel exacto, 1 suave, 2 RTX VSR, 3 AMD FSR 1), volume (0-1), mute (0/1),
-// framegen (0 apagado, 1 fijar a 60, 2 libre),
+// framegen (0 apagado, 1 fijar a 60, 2 libre), fg_engine (0 Galope, 1 AMD FSR 3),
 // smooth (1 priorizar 60 fps bajando resolucion si hace falta, 0 maxima resolucion)
 PG_API void pg_set_option(const char* key, double value) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -201,6 +201,7 @@ PG_API void pg_set_option(const char* key, double value) {
     else if (k == "vsync") g_opts.vsync = (int)value;
     else if (k == "scaling") g_opts.scaling = (int)value;
     else if (k == "framegen") g_opts.framegen = (int)value;
+    else if (k == "fg_engine") g_opts.fg_engine = (int)value;
     else if (k == "smooth") g_prefer_smooth = value != 0;   // se aplica al (re)arrancar la captura
     else if (k == "volume" && g_audio) g_audio->set_volume((float)value);
     else if (k == "mute" && g_audio) g_audio->set_mute(value != 0);
@@ -241,8 +242,8 @@ PG_API int pg_stats(char* buf, int size) {
     {
         char fg[256];
         snprintf(fg, sizeof(fg),
-                 "\"fg_active\":%s,\"game_fps\":%.1f,\"fg_delay_ms\":%.1f,\"refresh_hz\":%.1f,\"shown\":%llu,",
-                 rs.fg_active ? "true" : "false", rs.game_fps.load(), rs.fg_delay_ms.load(), rs.refresh_hz.load(),
+                 "\"fg_active\":%s,\"fg_engine\":%d,\"game_fps\":%.1f,\"fg_delay_ms\":%.1f,\"refresh_hz\":%.1f,\"shown\":%llu,",
+                 rs.fg_active ? "true" : "false", rs.fg_engine.load(), rs.game_fps.load(), rs.fg_delay_ms.load(), rs.refresh_hz.load(),
                  (unsigned long long)rs.shown.load());
         j += fg;
     }

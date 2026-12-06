@@ -51,6 +51,7 @@ add_library(ponyta_gaming SHARED
     src/pg_shaders.cpp
     src/pg_framegen.cpp
     src/pg_dlss.cpp
+    src/pg_fsr3fg.cpp
     ${PG_FSR_HEADERS})
 target_include_directories(ponyta_gaming PRIVATE "${PG_GEN}")
 
@@ -66,6 +67,20 @@ if(EXISTS "${PG_DLSS_SDK}/lib/nvsdk_ngx_s.lib" AND EXISTS "${PG_DLSS_SDK}/lib/nv
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PG_DLSS_SDK}/lib/nvngx_dlss.dll" "$<TARGET_FILE_DIR:ponyta_gaming>")
 else()
     message(STATUS "Gaming Mode: sin DLSS (no se encontro el kit de NVIDIA)")
+endif()
+
+# AMD FSR 3 Frame Generation (opcional, experimental): binarios de AMD fuera del repositorio
+set(PG_FFX_SDK "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fidelityfx-sdk" CACHE PATH "Kit AMD FidelityFX")
+if(EXISTS "${PG_FFX_SDK}/lib/amd_fidelityfx_loader_dx12.dll" AND EXISTS "${PG_FFX_SDK}/lib/amd_fidelityfx_framegeneration_dx12.dll")
+    message(STATUS "Gaming Mode: con AMD FSR 3 FG (${PG_FFX_SDK})")
+    target_compile_definitions(ponyta_gaming PRIVATE PG_HAVE_FSR3)
+    target_link_libraries(ponyta_gaming PRIVATE d3d12)
+    foreach(f amd_fidelityfx_loader_dx12.dll amd_fidelityfx_framegeneration_dx12.dll)
+        add_custom_command(TARGET ponyta_gaming POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PG_FFX_SDK}/lib/${f}" "$<TARGET_FILE_DIR:ponyta_gaming>")
+    endforeach()
+else()
+    message(STATUS "Gaming Mode: sin AMD FSR 3 FG (no se encontro el kit de AMD)")
 endif()
 target_compile_definitions(ponyta_gaming PRIVATE PG_BUILD UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(ponyta_gaming PRIVATE /W4 /permissive- /utf-8)

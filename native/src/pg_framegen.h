@@ -20,6 +20,7 @@ public:
     // false: solo se calcula el flujo hacia atras (lo que necesita DLSS); la generacion necesita ambos
     void set_forward(bool on) { need_fwd_ = on; }
     ID3D11ShaderResourceView* output() const { return out_srv_; }
+    ID3D11ShaderResourceView* real(int age) const { return slot_[age == 0 ? cur_ : (cur_ + 1) % 2].rgb_srv; }
     ID3D11Texture2D* output_texture() const { return out_; }
     int frames() const { return count_; }
     int64_t ts(int age) const;   // 0 = el mas nuevo, 1 = el anterior

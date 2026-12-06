@@ -16,6 +16,7 @@
 #include "pg_fsr_rcas.h"
 #include "pg_framegen.h"
 #include "pg_dlss.h"
+#include "pg_fsr3fg.h"
 
 namespace {
 
@@ -586,6 +587,11 @@ void Renderer::run() {
         bool fg_was_on = false;
         int64_t fg_clock = 0;            // ultimo instante mostrado con generacion (ritmo uniforme)
 
+        // AMD FSR 3 (experimental): se arranca solo la primera vez que se elige
+        Fsr3Fg fsr3;
+        const bool fsr3_only_mid = GetEnvironmentVariableA("PG_FG_ONLY_GENERATED", nullptr, 0) > 0;
+        bool fsr3_tried = false, fsr3_ok = false, fsr3_reset = true, fsr3_have = false;
+
         // DLSS: se arranca solo la primera vez que se elige; el movimiento lo pone Galope
         Dlss dlss;
         FrameGen mvgen;
@@ -649,6 +655,7 @@ void Renderer::run() {
                     fg.reset();
                     stats_.fg_active = false;
                 }
+                if (fsr3_tried) { fsr3.shutdown(); fsr3_tried = fsr3_ok = fsr3_have = false; }
             }
             if (stop_) break;
             // Cambio de tamano de la ventana
@@ -753,6 +760,7 @@ void Renderer::run() {
                     if (dt > 150) {   // pausa o carga: no se mezcla a traves del corte
                         fg.reset();
                         dlss_reset = true;
+                        fsr3_reset = true;
                         interval_ms = 0;
                     } else {
                         interval_ms = interval_ms == 0 ? dt : interval_ms * 0.9 + dt * 0.1;
@@ -765,7 +773,26 @@ void Renderer::run() {
                 last_unique_raw = frame.arrival;
                 last_unique = ts;
                 stats_.game_fps = interval_ms > 0 ? 1000.0 / interval_ms : 0.0;
+                const int engine = opts_->fg_engine.load();
+                if (fg_mode && engine == 1 && !fsr3_tried) {
+                    fsr3_tried = true;
+                    std::string why;
+                    fsr3_ok = fsr3.init(d.dev, why);
+                    if (!fsr3_ok) pg_log("render: AMD FSR 3 no disponible: %s", why.c_str());
+                }
+                if (engine != 1 && fsr3_tried) {   // se cambio a Galope: se suelta la memoria de FSR 3
+                    fsr3.shutdown();
+                    fsr3_tried = fsr3_ok = fsr3_have = false;
+                }
+                const bool use_fsr3 = engine == 1 && fsr3_ok;
+                fg.set_forward(!use_fsr3);   // FSR 3 solo necesita el movimiento hacia atras
                 if (fg_mode && d.rgb) fg.push(d.ctx, d.rgb, d.src_w, d.src_h, ts);
+                if (fg_mode && use_fsr3 && d.rgb && fsr3.ensure(d.src_w, d.src_h)) {
+                    bool motion = fg.motion(d.ctx, fsr3.motion_rtv(), d.src_w, d.src_h);
+                    fsr3_have = fsr3.generate(d.ctx, d.rgb, motion, fsr3_reset, (float)interval_ms) && motion;
+                    fsr3_reset = !motion;
+                    if (!fsr3_have && motion) { fsr3_ok = false; pg_log("render: FSR 3 desactivado; vuelve Galope"); }
+                }
             }
             // Generacion de fotogramas: solo si el juego va mas lento que la pantalla
             const double refresh_ms = 1000.0 / std::max(1.0, stats_.refresh_hz.load());
@@ -787,7 +814,17 @@ void Renderer::run() {
                 if (!fg_clock || std::llabs(t_out - ideal) > step / 2) t_out = ideal;   // arranque o desfase
                 else t_out += (ideal - t_out) / 32;   // corrige poco a poco la deriva del reloj de la pantalla
                 fg_clock = t_out;
-                if (fg.render(d.ctx, t_out, nullptr)) {
+                const int engine = opts_->fg_engine.load();
+                stats_.fg_engine = engine == 1 ? (fsr3_ok ? 1 : -1) : 0;
+                if (engine == 1 && fsr3_ok && fsr3_have) {
+                    // FSR 3 solo hace el fotograma de en medio: anterior, medio o nuevo segun el instante
+                    int64_t ta = fg.ts(1), tb = fg.ts(0);
+                    double t = tb > ta ? (double)(t_out - ta) / (double)(tb - ta) : 1.0;
+                    src_srv = t < 0.25 ? fg.real(1) : t < 0.75 ? fsr3.output() : fg.real(0);
+                    if (fsr3_only_mid) src_srv = fsr3.output();   // diagnostico: PG_FG_ONLY_GENERATED
+                    t_shown = t_out;
+                    stats_.fg_delay_ms = delay;
+                } else if (fg.render(d.ctx, t_out, nullptr)) {
                     src_srv = fg.output();
                     t_shown = t_out;
                     stats_.fg_delay_ms = delay;
@@ -1066,6 +1103,7 @@ void Renderer::run() {
             }
         }
         release_dlss_targets();   // antes de soltar el dispositivo
+        fsr3.shutdown();
         mvgen.release();
         dlss.shutdown();
     } while (false);

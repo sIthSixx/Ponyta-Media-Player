@@ -130,6 +130,7 @@ struct RenderOptions {
     std::atomic<int> matrix{0};      // 0 auto, 1 BT.709, 2 BT.601
     std::atomic<int> vsync{1};       // 1 sin tearing, 0 latencia minima
     std::atomic<int> framegen{0};    // 0 apagado, 1 fijar a 60, 2 libre (al refresco de la pantalla)
+    std::atomic<int> fg_engine{0};   // 0 Galope (propio), 1 AMD FSR 3 (experimental)
     std::atomic<int> scaling{1};     // 0 pixel exacto, 1 bilineal, 2 RTX Video Super Resolution (NVIDIA), 3 AMD FSR 1
 };
 
@@ -145,7 +146,8 @@ struct RenderStats {
     std::atomic<int> eff_range{0}, eff_matrix{0};
     std::atomic<bool> vsr_available{false};   // la grafica admite RTX Video Super Resolution
     std::atomic<int> vsr_state{0};
-    std::atomic<bool> fg_active{false};       // se estan generando fotogramas ahora mismo
+    std::atomic<bool> fg_active{false};
+    std::atomic<int> fg_engine{0};            // motor que genera: 0 Galope, 1 FSR 3, -1 FSR 3 no disponible       // se estan generando fotogramas ahora mismo
     std::atomic<double> game_fps{0};          // fotogramas reales del juego por segundo
     std::atomic<double> fg_delay_ms{0};       // retraso que anade la interpolacion
     std::atomic<double> refresh_hz{0};        // refresco de la pantalla

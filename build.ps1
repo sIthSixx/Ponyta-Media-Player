@@ -54,6 +54,11 @@ if (-not (Test-Path $dll)) { throw "Falta $dll" }
 $dlss = 'native/build/Release/nvngx_dlss.dll'
 $extra = @()
 if (Test-Path $dlss) { $extra = @('--add-binary', "$dlss;.") } else { Write-Host 'Sin DLSS: no se encontro nvngx_dlss.dll' }
+# AMD FSR 3 (opcional, experimental): su cargador y la DLL de generacion, tambien junto al motor
+foreach ($f in 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_framegeneration_dx12.dll') {
+    $path = "native/build/Release/$f"
+    if (Test-Path $path) { $extra += @('--add-binary', "$path;.") }
+}
 
 pyinstaller --clean --noconfirm --onedir --windowed `
     --name "Ponyta Media Player" `

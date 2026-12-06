@@ -25,6 +25,7 @@ GAMING_DEFAULTS = {
     "gaming_smooth": 1,      # 1 priorizar 60 fps, 0 maxima resolucion (lo decide gaming_mode)
     "gaming_mode": "",       # "" automatico, o "alto:tipo" con tipo n60 (nativo 60), n30 (nativo lento), fg
     "gaming_framegen": 0,    # 0 apagada, 1 fijar a 60, 2 libre (al refresco de la pantalla)
+    "gaming_fg_engine": 0,   # 0 Galope (propio), 1 AMD FSR 3 (experimental)
     "gaming_caps": {},       # fps reales medidos por capturadora y resolucion: {"nombre": {"1080": 30.0}}
     "gaming_scaling": 3,     # 3 AMD FSR 1, 1 suave, 0 pixel exacto, 2 RTX VSR, 5 DLSS, 4 sin reescalado (ninguno marcado)
     "gaming_volume": 100,
@@ -508,12 +509,19 @@ class GamingPage(QWidget):
         self.seg_fg.group.buttons()[1].setToolTip("Siempre 60 fps, también en pantallas de 120 o 144 Hz.")
         self.seg_fg.group.buttons()[2].setToolTip("Hasta el refresco de tu pantalla (120, 144 Hz…). Gasta más.")
         cl.addWidget(self.seg_fg)
-        engine_row = QLabel("Motor: <b>Galope</b> · creado para Ponyta, funciona en cualquier gráfica")
-        engine_row.setObjectName("SectionHint")
-        engine_row.setWordWrap(True)
-        engine_row.setToolTip("Galope calcula el movimiento entre dos fotogramas reales de la consola y dibuja los "
-                              "de en medio. Pronto podrás compararlo con AMD FSR 3 (experimental).")
-        cl.addWidget(engine_row)
+        lab = QLabel("Motor")
+        lab.setObjectName("GamingOption")
+        cl.addWidget(lab)
+        self.seg_engine = self._segmented([("Galope", 0), ("AMD FSR 3 · experimental", 1)], "gaming_fg_engine",
+                                          lambda v: self._set("gaming_fg_engine", "fg_engine", v))
+        self.seg_engine.group.buttons()[0].setToolTip(
+            "Galope: creado para Ponyta. Calcula el movimiento entre dos fotogramas reales de la consola y dibuja "
+            "los de en medio. Funciona en cualquier gráfica y sirve para cualquier velocidad (30, 40, 45 fps…).")
+        self.seg_engine.group.buttons()[1].setToolTip(
+            "AMD FSR 3 (experimental): la generación de AMD, pensada para juegos que le dan la profundidad de cada "
+            "píxel. Con un vídeo no la tiene, así que puede deformar algunas zonas.\nSolo inventa el fotograma de "
+            "en medio (de 30 a 60). Usa unos 250 MB más de memoria.")
+        cl.addWidget(self.seg_engine)
         self.fg_live = QLabel()
         self.fg_live.setObjectName("GamingOption")
         self.fg_live.setWordWrap(True)
@@ -682,6 +690,7 @@ class GamingPage(QWidget):
         e.set_option("volume", self.settings["gaming_volume"] / 100.0)
         e.set_option("mute", 1 if self.settings["gaming_mute"] else 0)
         e.set_option("framegen", self.settings.get("gaming_framegen", 0))
+        e.set_option("fg_engine", self.settings.get("gaming_fg_engine", 0))
 
     # ------------------------------------------------------------------ modos de captura
     def _capture_cfg(self):
@@ -971,8 +980,11 @@ class GamingPage(QWidget):
                 self.fg_live.setText("")
             elif no_signal:
                 self.fg_live.setText("Esperando imagen de la consola…")
+            elif s.get("fg_engine") == -1:
+                self.fg_live.setText("AMD FSR 3 no está disponible en esta gráfica: se usa Galope.")
             elif fg_on:
-                self.fg_live.setText(f"Juego {game:.0f} fps → pantalla {self._shown_fps:.0f} fps  ·  "
+                motor = "AMD FSR 3" if s.get("fg_engine") == 1 else "Galope"
+                self.fg_live.setText(f"{motor}: juego {game:.0f} fps → pantalla {self._shown_fps:.0f} fps  ·  "
                                      f"+{s.get('fg_delay_ms', 0):.0f} ms")
             else:
                 self.fg_live.setText(f"En espera: el juego ya va a {game:.0f} fps, no hace falta generar." if game
