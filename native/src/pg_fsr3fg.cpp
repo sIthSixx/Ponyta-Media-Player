@@ -209,7 +209,10 @@ bool Fsr3Fg::generate(ID3D11DeviceContext* ctx, ID3D11Texture2D* rgb, bool have_
     m.wait_gpu();   // lo anterior de DirectX 12 ya termino (hace un fotograma): se puede reutilizar
     ID3D11DeviceContext4* ctx4 = nullptr;
     if (FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx4)))) return false;
-    if (!have_motion) {
+    static const bool dbg_zero_mv = GetEnvironmentVariableA("PG_FSR3_ZERO_MV", nullptr, 0) > 0;
+    static const uint32_t dbg_flags = GetEnvironmentVariableA("PG_FSR3_DEBUG", nullptr, 0) > 0
+                                          ? (uint32_t)FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW : 0u;
+    if (!have_motion || dbg_zero_mv) {
         float zero[4] = {0, 0, 0, 0};
         ctx->ClearRenderTargetView(mv_rtv_, zero);
     }
@@ -227,11 +230,13 @@ bool Fsr3Fg::generate(ID3D11DeviceContext* ctx, ID3D11Texture2D* rgb, bool have_
     cfg.frameGenerationEnabled = true;
     cfg.generationRect = {0, 0, m.w, m.h};
     cfg.frameID = id;
+    cfg.flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY | dbg_flags;
     m.fx.Configure(&m.ctx, &cfg.header);
 
     ffxDispatchDescFrameGenerationPrepareV2 prep = {};
     prep.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
     prep.frameID = id;
+    prep.flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY | dbg_flags;
     prep.commandList = m.list;
     prep.renderSize = {(uint32_t)m.w, (uint32_t)m.h};
     prep.motionVectorScale = {1.0f, 1.0f};

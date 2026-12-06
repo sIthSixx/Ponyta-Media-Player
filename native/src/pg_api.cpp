@@ -242,8 +242,8 @@ PG_API int pg_stats(char* buf, int size) {
     {
         char fg[256];
         snprintf(fg, sizeof(fg),
-                 "\"fg_active\":%s,\"fg_engine\":%d,\"game_fps\":%.1f,\"fg_delay_ms\":%.1f,\"refresh_hz\":%.1f,\"shown\":%llu,",
-                 rs.fg_active ? "true" : "false", rs.fg_engine.load(), rs.game_fps.load(), rs.fg_delay_ms.load(), rs.refresh_hz.load(),
+                 "\"fg_active\":%s,\"fg_light\":%s,\"fg_engine\":%d,\"game_fps\":%.1f,\"fg_delay_ms\":%.1f,\"refresh_hz\":%.1f,\"shown\":%llu,",
+                 rs.fg_active ? "true" : "false", rs.fg_light ? "true" : "false", rs.fg_engine.load(), rs.game_fps.load(), rs.fg_delay_ms.load(), rs.refresh_hz.load(),
                  (unsigned long long)rs.shown.load());
         j += fg;
     }

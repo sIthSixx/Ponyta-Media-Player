@@ -588,6 +588,10 @@ void Renderer::run() {
         bool fg_was_on = false;
         int64_t fg_clock = 0;            // ultimo instante mostrado con generacion (ritmo uniforme)
         double fg_need_ms = 0;           // edad maxima del fotograma real mas nuevo al dibujar (maximo que decae)
+        // Vigilancia de refrescos perdidos con generacion: si la grafica no llega, Galope pasa a modo ligero
+        UINT fs_present = 0, fs_refresh = 0;
+        int fg_misses = 0;
+        int64_t fg_window = 0;
 
         // AMD FSR 3 (experimental): se arranca solo la primera vez que se elige
         Fsr3Fg fsr3;
@@ -658,6 +662,11 @@ void Renderer::run() {
                 if (fg_was_on) {   // al apagarla se libera su memoria
                     fg_was_on = false;
                     fg.reset();
+                    fg.set_light(false);
+                    stats_.fg_light = false;
+                    fg_misses = 0;
+                    fg_window = 0;
+                    fs_present = 0;
                     stats_.fg_active = false;
                 }
                 if (fsr3_tried) { fsr3.shutdown(); fsr3_tried = fsr3_ok = fsr3_have = false; }
@@ -813,9 +822,11 @@ void Renderer::run() {
                 // respecto al refresco: se mide la edad del fotograma real mas nuevo en cada dibujo y
                 // se usa su maximo reciente (si fuera menor, la imagen se quedaria quieta a ratos).
                 const int64_t now_fg = qpc_now();
-                const double age = qpc_ms(now_fg - fg.ts(0));
-                fg_need_ms = std::max(age, fg_need_ms - 0.02);   // baja despacio (~1 ms por segundo)
-                double delay = std::clamp(fg_need_ms + 1.0, 4.0, interval_ms + 8.0);
+                // Un tiron aislado (p. ej. al cargar FSR 3) no debe dejar el retraso alto: la edad util
+                // nunca pasa de la separacion entre fotogramas, y el maximo baja ~3 ms por segundo
+                const double age = std::min(qpc_ms(now_fg - fg.ts(0)), interval_ms + 2.0);
+                fg_need_ms = std::max(age, fg_need_ms - 0.05);
+                double delay = std::clamp(fg_need_ms + 1.0, 4.0, interval_ms + 3.0);
                 int64_t ideal = now_fg - ms_to_ticks(delay);
                 // Cada Present espera al refresco, asi que el instante mostrado debe avanzar en pasos
                 // identicos: el temblor de despertar del hilo no llega a la imagen (mas fluidez)
@@ -1111,6 +1122,32 @@ void Renderer::run() {
             }
             redraw = false;
             ++stats_.shown;
+            if (fg_active && fg_mode) {
+                DXGI_FRAME_STATISTICS fs = {};
+                if (SUCCEEDED(d.swap->GetFrameStatistics(&fs)) && fs.PresentCount) {
+                    if (fs_present && fs.PresentCount > fs_present) {
+                        const UINT dp = fs.PresentCount - fs_present, dr = fs.PresentRefreshCount - fs_refresh;
+                        if (dr > dp * sync) fg_misses += (int)(dr - dp * sync);
+                    }
+                    fs_present = fs.PresentCount;
+                    fs_refresh = fs.PresentRefreshCount;
+                }
+                const int64_t now_w = qpc_now();
+                if (!fg_window) fg_window = now_w;
+                if (qpc_ms(now_w - fg_window) > 3000) {   // cada 3 s: mas de 3 refrescos perdidos = no llega
+                    static const int light_at = [] {   // PG_FG_LIGHT_AT: umbral para pruebas
+                        char v[8] = {};
+                        return GetEnvironmentVariableA("PG_FG_LIGHT_AT", v, sizeof(v)) ? atoi(v) : 3;
+                    }();
+                    if (fg_misses > light_at && !fg.light() && opts_->fg_engine.load() == 0) {
+                        fg.set_light(true);
+                        stats_.fg_light = true;
+                        pg_log("render: Galope pierde refrescos (%d en 3 s): pasa a modo ligero", fg_misses);
+                    }
+                    fg_misses = 0;
+                    fg_window = now_w;
+                }
+            }
             if (fg_active) {   // retraso real de lo que se ve: el instante mostrado frente a ahora
                 double lat = qpc_ms(qpc_now() - t_shown);
                 avg = avg * 0.95 + lat * 0.05;

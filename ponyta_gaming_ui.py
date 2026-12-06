@@ -1122,6 +1122,9 @@ class GamingPage(QWidget):
                 motor = "AMD FSR 3" if s.get("fg_engine") == 1 else "Galope Frame Generation"
                 self.fg_live.setText(f"{motor}: juego {game:.0f} fps → pantalla {self._shown_fps:.0f} fps  ·  "
                                      f"+{s.get('fg_delay_ms', 0):.0f} ms")
+                if s.get("fg_light") and s.get("fg_engine") != 1:
+                    self.fg_live.setText(self.fg_live.text() + "\nModo ligero: tu gráfica no llegaba a tiempo "
+                                         "(¿portátil con batería?), así que el movimiento se calcula más barato.")
             else:
                 self.fg_live.setText(f"En espera: el juego ya va a {game:.0f} fps, no hace falta generar." if game
                                      else "Midiendo el juego…")

@@ -19,6 +19,11 @@ public:
     bool motion(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, int w, int h);
     // false: solo se calcula el flujo hacia atras (lo que necesita DLSS); la generacion necesita ambos
     void set_forward(bool on) { need_fwd_ = on; }
+    // Modo ligero: el movimiento se calcula a 1/8 en lugar de 1/4 (para graficas que no llegan,
+    // p. ej. un portatil con bateria). Se aplica desde el siguiente fotograma real.
+    void set_light(bool on);
+    bool light() const { return level_ > base_level(); }
+    static int base_level();
     ID3D11ShaderResourceView* output() const { return out_srv_; }
     ID3D11ShaderResourceView* real(int age) const { return slot_[age == 0 ? cur_ : (cur_ + 1) % 2].rgb_srv; }
     ID3D11Texture2D* output_texture() const { return out_; }
@@ -62,4 +67,5 @@ private:
     int64_t ts_[2] = {};
     bool flow_ready_ = false;
     bool need_fwd_ = true;
+    int level_ = base_level();   // nivel de la piramide donde termina el flujo
 };

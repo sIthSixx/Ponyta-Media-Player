@@ -34,7 +34,12 @@ struct FgConstants {
 static_assert(sizeof(FgConstants) == 48, "debe coincidir con el cbuffer del shader");
 
 constexpr int kLevels = 5;      // mips de la piramide de luma
-constexpr int kWorkLevel = 1;   // el flujo final se queda a 1/4 de resolucion
+// El flujo final se queda a 1/4 de resolucion (PG_FG_LEVEL=2 lo baja a 1/8, solo para pruebas)
+static const int kBaseLevel = [] {
+    char v[8] = {};
+    int l = GetEnvironmentVariableA("PG_FG_LEVEL", v, sizeof(v)) ? atoi(v) : 1;
+    return l >= 1 && l <= 3 ? l : 1;
+}();
 
 int mip_size(int full, int mip) { return std::max(1, full >> (mip + 1)); }
 }  // namespace
@@ -127,7 +132,7 @@ bool FrameGen::make_slots(int w, int h) {
         }
     }
     for (auto* lv : {fwd_, bwd_})
-        for (int k = kWorkLevel; k < kLevels; ++k) {
+        for (int k = 1; k < kLevels; ++k) {   // se reservan todos: el modo ligero solo para antes
             D3D11_TEXTURE2D_DESC fd = td;
             fd.Width = (UINT)mip_size(w, k);
             fd.Height = (UINT)mip_size(h, k);
@@ -207,7 +212,7 @@ void FrameGen::push(ID3D11DeviceContext* ctx, ID3D11Texture2D* rgb, int w, int h
 }
 
 void FrameGen::flow(ID3D11DeviceContext* ctx, Slot& a, Slot& b, FlowLevel* levels) {
-    for (int k = kLevels - 1; k >= kWorkLevel; --k) {
+    for (int k = kLevels - 1; k >= level_; --k) {
         FlowLevel& lv = levels[k];
         FgConstants c = {};
         c.level_size[0] = lv.w;
@@ -225,9 +230,9 @@ void FrameGen::flow(ID3D11DeviceContext* ctx, Slot& a, Slot& b, FlowLevel* level
 bool FrameGen::motion(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, int w, int h) {
     if (count_ < 2 || !flow_ready_ || !ps_mv_) return false;
     FgConstants c = {};
-    c.flow_scale = (float)w_ / (float)bwd_[kWorkLevel].w;
+    c.flow_scale = (float)w_ / (float)bwd_[level_].w;
     set_constants(ctx, &c);
-    draw(ctx, rtv, w, h, ps_mv_, &bwd_[kWorkLevel].srv[1], 1);
+    draw(ctx, rtv, w, h, ps_mv_, &bwd_[level_].srv[1], 1);
     return true;
 }
 
@@ -242,16 +247,25 @@ bool FrameGen::render(ID3D11DeviceContext* ctx, int64_t t_out, double* used_t) {
     if (t >= 0.995) { ctx->CopyResource(out_, b.rgb); return true; }   // el real: nada que inventar
     if (t <= 0.005) { ctx->CopyResource(out_, a.rgb); return true; }
     FgConstants c = {};
-    c.level_size[0] = fwd_[kWorkLevel].w;
-    c.level_size[1] = fwd_[kWorkLevel].h;
+    c.level_size[0] = fwd_[level_].w;
+    c.level_size[1] = fwd_[level_].h;
     c.t = (float)t;
-    c.flow_scale = (float)w_ / (float)fwd_[kWorkLevel].w;
+    c.flow_scale = (float)w_ / (float)fwd_[level_].w;
     c.src_size[0] = (float)w_;
     c.src_size[1] = (float)h_;
-    c.flow_size[0] = (float)fwd_[kWorkLevel].w;
-    c.flow_size[1] = (float)fwd_[kWorkLevel].h;
+    c.flow_size[0] = (float)fwd_[level_].w;
+    c.flow_size[1] = (float)fwd_[level_].h;
     set_constants(ctx, &c);
-    ID3D11ShaderResourceView* in[4] = {a.rgb_srv, b.rgb_srv, fwd_[kWorkLevel].srv[1], bwd_[kWorkLevel].srv[1]};
+    ID3D11ShaderResourceView* in[4] = {a.rgb_srv, b.rgb_srv, fwd_[level_].srv[1], bwd_[level_].srv[1]};
     draw(ctx, out_rtv_, w_, h_, ps_interp_, in, 4);
     return true;
+}
+
+int FrameGen::base_level() { return kBaseLevel; }
+
+void FrameGen::set_light(bool on) {
+    const int want = on ? std::min(kBaseLevel + 1, kLevels - 2) : kBaseLevel;
+    if (want == level_) return;
+    level_ = want;
+    flow_ready_ = false;   // el flujo guardado es del otro nivel: se rehace con el proximo fotograma
 }
