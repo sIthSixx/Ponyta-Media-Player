@@ -36,6 +36,8 @@ struct Frame {
     int matrix = 0;             // 0 desconocida, 1 BT.709, 2 BT.601
     int64_t arrival = 0;        // QPC al salir del dispositivo
     uint64_t seq = 0;
+    bool repeat = false;        // igual que el anterior (la consola repite fotogramas: juego a 30 en senal de 60)
+    float diff = 0;             // diferencia media de luma con el anterior (0-255)
 };
 
 // Buzon de un solo hueco: el render siempre coge el fotograma mas nuevo (latencia minima;
@@ -82,6 +84,8 @@ std::vector<DeviceInfo> enumerate_devices(bool probe_formats);
 int score_device(DeviceInfo& d);
 constexpr int kAutoSelectScore = 40;   // por debajo no se elige sola (webcams, camaras virtuales)
 bool pick_capture_mode(void* source_reader, int max_height, VideoMode& chosen, std::string& error);
+// Resoluciones que anuncia el driver con sus fps maximos: "2160:30,1080:60,720:60" (de mayor a menor)
+std::string advertised_tiers(void* source_reader);
 std::wstring find_audio_endpoint(const std::wstring& video_symlink, const std::wstring& video_name,
                                  std::wstring& audio_name);
 std::string devices_to_json(const std::vector<DeviceInfo>& devs);
@@ -92,9 +96,12 @@ struct CaptureStats {
     std::atomic<int> width{0}, height{0};
     std::atomic<double> fps_nominal{0};
     std::atomic<double> fps_real{0};  // medido tras arrancar (0 = aun midiendo)
+    std::atomic<uint64_t> unique{0};  // fotogramas distintos (los que de verdad genera el juego)
     std::atomic<int> state{0};        // 0 parado, 1 arrancando, 2 capturando, 3 error, 4 desconectado
     std::mutex text_mutex;
     std::string subtype, device, error;
+    std::string tiers;   // lo que anuncia el driver (ver advertised_tiers)
+    std::string probe;   // ultima medida real "alto:anunciados:reales"; sobrevive al cambio de resolucion
 };
 
 // true: si la capturadora no llega a los fps anunciados, se baja la resolucion para ir a 60
@@ -122,6 +129,7 @@ struct RenderOptions {
     std::atomic<int> range{0};       // 0 auto, 1 limitado (16-235), 2 completo (0-255)
     std::atomic<int> matrix{0};      // 0 auto, 1 BT.709, 2 BT.601
     std::atomic<int> vsync{1};       // 1 sin tearing, 0 latencia minima
+    std::atomic<int> framegen{0};    // 0 apagado, 1 fijar a 60, 2 libre (al refresco de la pantalla)
     std::atomic<int> scaling{1};     // 0 pixel exacto, 1 bilineal, 2 RTX Video Super Resolution (NVIDIA), 3 AMD FSR 1
 };
 
@@ -136,6 +144,12 @@ struct RenderStats {
     std::string scaler;                       // escalado que se esta usando de verdad
     std::atomic<int> eff_range{0}, eff_matrix{0};
     std::atomic<bool> vsr_available{false};   // la grafica admite RTX Video Super Resolution
+    std::atomic<int> vsr_state{0};
+    std::atomic<bool> fg_active{false};       // se estan generando fotogramas ahora mismo
+    std::atomic<double> game_fps{0};          // fotogramas reales del juego por segundo
+    std::atomic<double> fg_delay_ms{0};       // retraso que anade la interpolacion
+    std::atomic<double> refresh_hz{0};        // refresco de la pantalla
+    std::atomic<uint64_t> shown{0};           // fotogramas mostrados (reales + generados)            // 0 sin comprobar, 1 activo, 2 apagado en la NVIDIA App
 };
 
 class Renderer {

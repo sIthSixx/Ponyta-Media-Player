@@ -11,6 +11,8 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <functional>
+#include <map>
 #include <mmdeviceapi.h>
 #include <algorithm>
 #include <cmath>
@@ -221,6 +223,33 @@ bool pick_capture_mode(void* reader_ptr, int max_height, VideoMode& chosen, std:
     }
     if (found && chosen.subtype == "MJPG") chosen.from_jpeg = true;
     return found;
+}
+
+std::string advertised_tiers(void* reader_ptr) {
+    auto reader = static_cast<IMFSourceReader*>(reader_ptr);
+    std::map<int, double, std::greater<int>> best;   // alto -> fps maximos anunciados
+    for (DWORD i = 0;; ++i) {
+        IMFMediaType* type = nullptr;
+        if (FAILED(reader->GetNativeMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, i, &type))) break;
+        GUID sub{};
+        UINT32 w = 0, h = 0, num = 0, den = 1;
+        type->GetGUID(MF_MT_SUBTYPE, &sub);
+        MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h);
+        MFGetAttributeRatio(type, MF_MT_FRAME_RATE, &num, &den);
+        type->Release();
+        std::string name = subtype_name(sub);
+        if (!(is_uncompressed(name) || name == "MJPG") || !h || !den) continue;
+        double fps = (double)num / den;
+        auto it = best.find((int)h);
+        if (it == best.end() || fps > it->second) best[(int)h] = fps;
+    }
+    std::string out;
+    char item[32];
+    for (auto& [h, fps] : best) {
+        snprintf(item, sizeof(item), "%s%d:%.0f", out.empty() ? "" : ",", h, fps);
+        out += item;
+    }
+    return out;
 }
 
 std::wstring find_audio_endpoint(const std::wstring& video_symlink, const std::wstring& video_name,

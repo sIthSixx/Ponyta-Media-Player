@@ -191,6 +191,7 @@ PG_API void pg_resize(int w, int h) {
 
 // Opciones: range (0 auto, 1 limitado, 2 completo), matrix (0 auto, 1 709, 2 601),
 // vsync (0/1), scaling (0 pixel exacto, 1 suave, 2 RTX VSR, 3 AMD FSR 1), volume (0-1), mute (0/1),
+// framegen (0 apagado, 1 fijar a 60, 2 libre),
 // smooth (1 priorizar 60 fps bajando resolucion si hace falta, 0 maxima resolucion)
 PG_API void pg_set_option(const char* key, double value) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -199,6 +200,7 @@ PG_API void pg_set_option(const char* key, double value) {
     else if (k == "matrix") g_opts.matrix = (int)value;
     else if (k == "vsync") g_opts.vsync = (int)value;
     else if (k == "scaling") g_opts.scaling = (int)value;
+    else if (k == "framegen") g_opts.framegen = (int)value;
     else if (k == "smooth") g_prefer_smooth = value != 0;   // se aplica al (re)arrancar la captura
     else if (k == "volume" && g_audio) g_audio->set_volume((float)value);
     else if (k == "mute" && g_audio) g_audio->set_mute(value != 0);
@@ -211,18 +213,18 @@ PG_API int pg_stats(char* buf, int size) {
     auto& rs = g_renderer->stats();
     auto& as = g_audio->stats();
     double secs = qpc_ms(qpc_now() - g_started) / 1000.0;
-    std::string cap_err, sub, dev, adapter, rend_err, a_dev, a_out, a_err, scaler;
-    { std::lock_guard<std::mutex> l(cs.text_mutex); cap_err = cs.error; sub = cs.subtype; dev = cs.device; }
+    std::string cap_err, sub, dev, tiers, probe, adapter, rend_err, a_dev, a_out, a_err, scaler;
+    { std::lock_guard<std::mutex> l(cs.text_mutex); cap_err = cs.error; sub = cs.subtype; dev = cs.device; tiers = cs.tiers; probe = cs.probe; }
     { std::lock_guard<std::mutex> l(rs.text_mutex); adapter = rs.adapter; rend_err = rs.error; scaler = rs.scaler; }
     { std::lock_guard<std::mutex> l(as.text_mutex); a_dev = as.device; a_out = as.output; a_err = as.error; }
-    char head[768];
+    char head[1536];
     snprintf(head, sizeof(head),
-             "{\"running\":true,\"seconds\":%.2f,\"capture_state\":%d,\"frames\":%llu,\"width\":%d,\"height\":%d,"
+             "{\"running\":true,\"seconds\":%.2f,\"capture_state\":%d,\"frames\":%llu,\"unique\":%llu,\"width\":%d,\"height\":%d,"
              "\"fps_nominal\":%.2f,\"fps_real\":%.1f,\"presented\":%llu,\"latency_ms\":%.2f,\"latency_avg_ms\":%.2f,"
              "\"out_width\":%d,\"out_height\":%d,\"tearing\":%s,\"range\":%d,\"matrix\":%d,"
              "\"audio_state\":%d,\"audio_buffer_ms\":%.1f,\"audio_dropped\":%llu,\"audio_packets\":%llu,"
              "\"audio_silent\":%llu,\"audio_written\":%llu,\"audio_underruns\":%llu,",
-             secs, cs.state.load(), (unsigned long long)cs.frames.load(), cs.width.load(), cs.height.load(),
+             secs, cs.state.load(), (unsigned long long)cs.frames.load(), (unsigned long long)cs.unique.load(), cs.width.load(), cs.height.load(),
              cs.fps_nominal.load(), cs.fps_real.load(), (unsigned long long)rs.presented.load(), rs.last_latency_ms.load(),
              rs.avg_latency_ms.load(), rs.out_width.load(), rs.out_height.load(),
              rs.tearing_supported ? "true" : "false", rs.eff_range.load(), rs.eff_matrix.load(), as.state.load(),
@@ -231,9 +233,19 @@ PG_API int pg_stats(char* buf, int size) {
              (unsigned long long)as.underruns.load());
     std::string j = head;
     j += "\"device\":\"" + json_escape(dev) + "\",\"format\":\"" + json_escape(sub) + "\",";
+    j += "\"tiers\":\"" + json_escape(tiers) + "\",\"probe\":\"" + json_escape(probe) + "\",";
     j += "\"adapter\":\"" + json_escape(adapter) + "\",\"audio_device\":\"" + json_escape(a_dev) + "\",";
     j += "\"audio_output\":\"" + json_escape(a_out) + "\",";
     j += "\"scaler\":\"" + json_escape(scaler) + "\",\"vsr_available\":" + (rs.vsr_available ? "true" : "false") + ",";
+    j += "\"vsr_state\":" + std::to_string(rs.vsr_state.load()) + ",";
+    {
+        char fg[256];
+        snprintf(fg, sizeof(fg),
+                 "\"fg_active\":%s,\"game_fps\":%.1f,\"fg_delay_ms\":%.1f,\"refresh_hz\":%.1f,\"shown\":%llu,",
+                 rs.fg_active ? "true" : "false", rs.game_fps.load(), rs.fg_delay_ms.load(), rs.refresh_hz.load(),
+                 (unsigned long long)rs.shown.load());
+        j += fg;
+    }
     std::string err = !rend_err.empty() ? rend_err : !cap_err.empty() ? cap_err : a_err;
     j += "\"error\":\"" + json_escape(err) + "\",\"detected\":" + g_device_json + "}";
     return copy_out(j, buf, size);

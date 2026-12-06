@@ -356,8 +356,14 @@ QLabel#StatUnit { font-size: 10px; color: $muted; }
 #OptionTile { background: $surface; border: 1px solid $border_hi; border-radius: 10px; }
 #OptionTile:hover { border-color: $accent_soft; }
 #OptionTile[selected="true"] { background: $accent_faint; border: 1px solid $accent; }
+#OptionTile[locked="true"] { background: transparent; border: 1px dashed $border_hi; }
+#OptionTile[locked="true"] QLabel { color: $dim; }
+QPushButton#LinkButton { background: transparent; border: none; color: $muted; padding: 2px 0; text-decoration: underline; }
+QPushButton#LinkButton:hover { color: $accent; }
 QLabel#TileTitle { font-weight: 700; color: $text; }
 QLabel#TileSub { font-size: 10px; color: $muted; }
+QLabel#GamingWarn { color: $text; background: $accent_faint; border: 1px solid $accent_soft; border-radius: 8px;
+                    padding: 7px 9px; font-size: 11px; }
 #Segmented { background: $surface; border: 1px solid $border_hi; border-radius: 9px; }
 QPushButton#SegButton { background: transparent; border: none; border-radius: 7px; padding: 6px 4px; color: $muted; }
 QPushButton#SegButton:hover { color: $text; }

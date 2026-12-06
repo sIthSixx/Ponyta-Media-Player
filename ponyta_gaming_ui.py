@@ -22,7 +22,10 @@ GAMING_DEFAULTS = {
     "gaming_range": 0,       # 0 auto, 1 limitado, 2 completo
     "gaming_matrix": 0,      # 0 auto, 1 BT.709, 2 BT.601
     "gaming_vsync": 1,       # 1 sin tearing, 0 latencia minima
-    "gaming_smooth": 1,      # 1 priorizar 60 fps, 0 maxima resolucion
+    "gaming_smooth": 1,      # 1 priorizar 60 fps, 0 maxima resolucion (lo decide gaming_mode)
+    "gaming_mode": "",       # "" automatico, o "alto:tipo" con tipo n60 (nativo 60), n30 (nativo lento), fg
+    "gaming_framegen": 0,    # 0 apagada, 1 fijar a 60, 2 libre (al refresco de la pantalla)
+    "gaming_caps": {},       # fps reales medidos por capturadora y resolucion: {"nombre": {"1080": 30.0}}
     "gaming_scaling": 3,     # 3 AMD FSR 1, 1 suave, 0 pixel exacto, 2 RTX Video Super Resolution
     "gaming_volume": 100,
     "gaming_mute": False,
@@ -30,6 +33,52 @@ GAMING_DEFAULTS = {
 
 RANGE_NAMES = {1: "Completo (0–255)", 2: "Limitado (16–235)"}
 MATRIX_NAMES = {1: "BT.709", 2: "BT.601"}
+STD_HEIGHTS = (2160, 1440, 1080, 720)   # resoluciones de consola; el resto de modos del driver no se ofrecen
+
+
+def tier_name(h):
+    return "4K" if h == 2160 else f"{h}p"
+
+
+def parse_tiers(text):
+    """'1200:60,1080:60,720:60' (lo que anuncia el driver) -> [(1080, 60.0), (720, 60.0)]."""
+    adv = {}
+    for item in (text or "").split(","):
+        h, _, f = item.partition(":")
+        if h.isdigit():
+            adv[int(h)] = float(f or 0)
+    tiers = [(h, adv[h]) for h in STD_HEIGHTS if h in adv]
+    if not tiers and adv:   # capturadoras raras: al menos la mayor que ofrezca
+        h = max(adv)
+        tiers = [(h, adv[h])]
+    return tiers
+
+
+def mode_options(tiers, caps):
+    """Opciones de captura que de verdad funcionan con esta capturadora.
+
+    El driver anuncia modos que luego no cumple (el MS2109 dice 1080p60 y da 30), asi que lo que
+    decide es lo medido: un modo nativo de 60 solo se ofrece si la capturadora los da de verdad (o
+    aun no se ha medido); si no, queda bloqueado y se ofrecen su velocidad real y la generacion
+    de fotogramas para llegar a 60. Devuelve [(clave, titulo, descripcion, bloqueado)]."""
+    out = []
+    for i, (h, adv) in enumerate(tiers):
+        name = tier_name(h)
+        real = caps.get(str(h))
+        if adv >= 50 and (real is None or real >= adv * 0.85):
+            sub = "Nativo" if real else "Nativo · se comprueba al elegirlo"
+            if i > 0:
+                sub = "60 reales · la capturadora reduce la imagen" if real else "Reduce la imagen · se comprueba al elegirlo"
+            out.append((f"{h}:n60", f"{name} · 60 fps", sub, False))
+            continue
+        if adv >= 50:
+            out.append((f"{h}:n60", f"{name} · 60 fps", f"No disponible: tu capturadora da {real:.0f} fps", True))
+        elif i == 0:
+            out.append((f"{h}:n60", f"{name} · 60 fps", "No disponible: tu capturadora no lo ofrece", True))
+        slow = real if real else adv
+        out.append((f"{h}:n30", f"{name} · {slow:.0f} fps", "Nativo, sin efectos", False))
+        out.append((f"{h}:fg", f"{name} · Generación → 60", "Fotogramas intermedios · ≈+20 ms", False))
+    return out
 
 
 class NativeSurface(QWidget):
@@ -143,6 +192,13 @@ class OptionTile(QFrame):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             lay.addWidget(w)
 
+    def set_locked(self, on, tip=""):
+        self.setProperty("locked", on)
+        self.setCursor(Qt.CursorShape.ForbiddenCursor if on else Qt.CursorShape.PointingHandCursor)
+        if tip:
+            self.setToolTip(tip)
+        self.set_selected(False)
+
     def set_selected(self, on):
         self.setProperty("selected", on)
         self.style().unpolish(self)
@@ -152,7 +208,8 @@ class OptionTile(QFrame):
             child.style().polish(child)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+        if (event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint())
+                and not self.property("locked")):
             self.clicked.emit()
 
 
@@ -176,6 +233,11 @@ class GamingPage(QWidget):
         self._starting = False
         self._last_stats = None
         self._fps = 0.0
+        self._shown_fps = 0.0
+        self._run_cfg = None       # (alto maximo, fluidez) con el que se arranco la captura
+        self._tiers_text = None
+        self._mode_tiles = {}
+        self._device = ""
         self._fs = False
         self._last_cursor = QPoint()
         self._last_move = 0.0
@@ -392,20 +454,57 @@ class GamingPage(QWidget):
                                        "trabajar mucho más a la gráfica.\nHay que activarlo también en la NVIDIA App: "
                                        "Sistema › Vídeo › Superresolución.")
         cl.addLayout(grid)
+        self.scale_warn = QLabel("La Superresolución está apagada en la NVIDIA App, así que RTX VSR no hace nada. "
+                                 "Actívala en NVIDIA App › Sistema › Vídeo › Superresolución, o usa AMD FSR.")
+        self.scale_warn.setObjectName("GamingWarn")
+        self.scale_warn.setWordWrap(True)
+        self.scale_warn.hide()
+        cl.addWidget(self.scale_warn)
         self._choose_scaling(self.settings.get("gaming_scaling", 3), save=False)
 
-        # Fluidez
-        cl = self._card(lay, "Fluidez")
-        self.seg_smooth = self._segmented([("60 fps", 1), ("Máxima resolución", 0)], "gaming_smooth", self._on_smooth)
-        cl.addWidget(self.seg_smooth)
-        hint = QLabel("Si tu capturadora no llega a 60 fps a 1080p, Ponyta baja la resolución lo justo para ir fluido.")
-        hint.setObjectName("SectionHint")
-        hint.setWordWrap(True)
-        cl.addWidget(hint)
+        # Senal: solo lo que la capturadora da de verdad
+        cl = self._card(lay, "Señal de la consola", "Solo aparecen los modos que tu capturadora da de verdad: "
+                                                     "Ponyta los mide, porque el driver a veces promete más.")
+        self.mode_box = QWidget()
+        self.mode_grid = QGridLayout(self.mode_box)
+        self.mode_grid.setContentsMargins(0, 0, 0, 0)
+        self.mode_grid.setSpacing(8)
+        cl.addWidget(self.mode_box)
+        self._rebuild_modes()
+        self.mode_note = QLabel()
+        self.mode_note.setObjectName("GamingWarn")
+        self.mode_note.setWordWrap(True)
+        self.mode_note.hide()
+        cl.addWidget(self.mode_note)
+        recheck = QPushButton("Volver a comprobar mi capturadora")
+        recheck.setObjectName("LinkButton")
+        recheck.setCursor(Qt.CursorShape.PointingHandCursor)
+        recheck.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        recheck.setToolTip("Olvida lo medido y vuelve a probar los modos de 60 fps (con la consola encendida).")
+        recheck.clicked.connect(self._recheck_caps)
+        cl.addWidget(recheck, 0, Qt.AlignmentFlag.AlignLeft)
         row, self.sw_vsync = self._switch_row("Sin cortes en la imagen", "Apágalo para el mínimo retraso posible.",
                                               "gaming_vsync",
                                               lambda on: self._set("gaming_vsync", "vsync", 1 if on else 0))
         cl.addLayout(row)
+
+        # Generacion de fotogramas
+        cl = self._card(lay, "Generación de fotogramas", "Inventa fotogramas intermedios cuando el juego va más "
+                                                          "lento que tu pantalla (por ejemplo, de 30 a 60).")
+        self.seg_fg = self._segmented([("Apagada", 0), ("Fijar a 60", 1), ("Libre", 2)], "gaming_framegen",
+                                      self._on_framegen)
+        self.seg_fg.group.buttons()[1].setToolTip("Siempre 60 fps, también en pantallas de 120 o 144 Hz.")
+        self.seg_fg.group.buttons()[2].setToolTip("Hasta el refresco de tu pantalla (120, 144 Hz…). Gasta más.")
+        cl.addWidget(self.seg_fg)
+        self.fg_live = QLabel()
+        self.fg_live.setObjectName("StatValue")
+        self.fg_live.setWordWrap(True)
+        cl.addWidget(self.fg_live)
+        hint = QLabel("Añade unos 20 ms de retraso (medio fotograma del juego). Si el juego ya va a 60 no hace nada. "
+                      "Con RTX VSR elegido se usa AMD FSR mientras genera.")
+        hint.setObjectName("SectionHint")
+        hint.setWordWrap(True)
+        cl.addWidget(hint)
 
         # Audio
         cl = self._card(lay, "Audio de la consola")
@@ -452,6 +551,7 @@ class GamingPage(QWidget):
         grid.setVerticalSpacing(6)
         self.stat_labels = {}
         rows = [("device", "Capturadora"), ("signal", "Señal"), ("format", "Formato"), ("fps", "Fotogramas"),
+                ("game", "Juego"),
                 ("latency", "Retraso de Ponyta"), ("color", "Color"), ("scaler", "Escalado"), ("adapter", "Gráfica"),
                 ("audio", "Audio"), ("audio_out", "Sale por")]
         for i, (key, text) in enumerate(rows):
@@ -562,18 +662,135 @@ class GamingPage(QWidget):
         e.set_option("scaling", self.settings["gaming_scaling"])
         e.set_option("volume", self.settings["gaming_volume"] / 100.0)
         e.set_option("mute", 1 if self.settings["gaming_mute"] else 0)
+        e.set_option("framegen", self.settings.get("gaming_framegen", 0))
 
-    def _on_smooth(self, value):
-        if value == self.settings.get("gaming_smooth"):
-            return
-        self.settings["gaming_smooth"] = value
+    # ------------------------------------------------------------------ modos de captura
+    def _capture_cfg(self):
+        """(alto maximo, fluidez) para arrancar segun el modo elegido."""
+        # Nunca se baja de resolucion por cuenta propia: la consola manda la suya y se respeta.
+        # Si la capturadora no da 60 ahi, se ofrecen las opciones y se elige (720p solo si se pide).
+        h, _, kind = (self.settings.get("gaming_mode") or "").partition(":")
+        return (int(h) if h.isdigit() else 2160), 0
+
+    def _device_caps(self, device=None):
+        caps = self.settings.setdefault("gaming_caps", {})
+        return caps.setdefault(device or self._device or "", {})
+
+    def _rebuild_modes(self):
+        while self.mode_grid.count():
+            w = self.mode_grid.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        self._mode_tiles = {}
+        opts = mode_options(parse_tiers(self._tiers_text), self._device_caps())
+        if not opts:
+            wait = QLabel("Aparecerán en cuanto Ponyta detecte tu capturadora.")
+            wait.setObjectName("SectionHint")
+            wait.setWordWrap(True)
+            self.mode_grid.addWidget(wait, 0, 0, 1, 2)
+        for i, (key, title, sub, locked) in enumerate(opts):
+            tile = OptionTile(title, sub)
+            if locked:
+                tile.set_locked(True, "Tu capturadora no llega a 60 fps reales en este modo. Usa su velocidad "
+                                      "nativa o la generación de fotogramas para llegar a 60.")
+            else:
+                tile.clicked.connect(lambda k=key: self._choose_mode(k))
+            self.mode_grid.addWidget(tile, i // 2, i % 2)
+            self._mode_tiles[key] = tile
+        self._highlight_mode()
+
+    def _current_mode_key(self):
+        mode = self.settings.get("gaming_mode") or ""
+        if mode:
+            return mode
+        s = self._last_stats or {}   # automatico: la mayor resolucion, a lo que de la capturadora
+        h = s.get("height", 0)
+        real = self._device_caps().get(str(h))
+        if real is not None and real < s.get("fps_nominal", 0) * 0.85:
+            return f"{h}:fg" if self.settings.get("gaming_framegen") else f"{h}:n30"
+        return f"{h}:n60"
+
+    def _highlight_mode(self):
+        cur = self._current_mode_key()
+        for key, tile in self._mode_tiles.items():
+            if not tile.property("locked"):
+                tile.set_selected(key == cur)
+
+    def _choose_mode(self, key):
+        kind = key.partition(":")[2]
+        self.settings["gaming_mode"] = key
+        fg = self.settings.get("gaming_framegen", 0)
+        if kind == "fg" and not fg:
+            fg = 1
+        elif kind == "n30":
+            fg = 0
+        self._set_framegen(fg)
+        self.mode_note.hide()
+        self._highlight_mode()
         self.window.save_settings()
-        if self.running:   # el modo de captura se elige al arrancar: se reinicia la captura
+        self._restart_if_needed()
+
+    def _restart_if_needed(self):
+        if self.running and self._capture_cfg() != self._run_cfg:   # el modo se elige al arrancar
             self.stats_timer.stop()
             self.engine.stop()
             self.running = False
             self._fps = 0.0
             self._try_start()
+
+    def _recheck_caps(self):
+        self.settings.setdefault("gaming_caps", {}).pop(self._device or "", None)
+        self.settings["gaming_mode"] = ""
+        self.mode_note.hide()
+        self.window.save_settings()
+        self._rebuild_modes()
+        self._run_cfg = None
+        self._restart_if_needed()
+
+    def _set_framegen(self, value):
+        self.settings["gaming_framegen"] = value
+        for b in self.seg_fg.group.buttons():
+            b.setChecked(b.property("value") == value)
+        if self.engine and self.engine.available:
+            self.engine.set_option("framegen", value)
+
+    def _on_framegen(self, value):
+        self._set_framegen(value)
+        h, _, kind = (self.settings.get("gaming_mode") or "").partition(":")
+        if kind == "n30" and value:
+            self.settings["gaming_mode"] = f"{h}:fg"
+        elif kind == "fg" and not value:
+            self.settings["gaming_mode"] = f"{h}:n30"
+        self._highlight_mode()
+        self.window.save_settings()
+
+    def _learn_probe(self, s):
+        """Guarda lo que la capturadora da de verdad en cada resolucion (medido por el motor)."""
+        probe = s.get("probe") or ""
+        parts = probe.split(":")
+        if len(parts) != 3 or probe == getattr(self, "_probe_seen", None):
+            return
+        self._probe_seen = probe
+        h, adv, real = int(parts[0]), float(parts[1]), float(parts[2])
+        if real < 5:   # sin imagen no se puede medir nada fiable
+            return
+        caps = self._device_caps()
+        if caps.get(str(h)) == real:
+            return
+        caps[str(h)] = real
+        self.window.save_settings()
+        mode = self.settings.get("gaming_mode") or ""
+        if adv >= 50 and real < adv * 0.85 and mode in ("", f"{h}:n60"):
+            # El 60 nativo no se cumple: se sigue en esta resolucion a su velocidad real y se explica
+            fg = self.settings.get("gaming_framegen")
+            self.settings["gaming_mode"] = f"{h}:{'fg' if fg else 'n30'}"
+            lower = [t for t, _ in parse_tiers(self._tiers_text) if t < h]
+            alt = f" o {tier_name(lower[0])} · 60 (la capturadora reduce la imagen)" if lower else ""
+            self.mode_note.setText(f"Tu capturadora da {real:.0f} fps reales a {tier_name(h)} aunque promete "
+                                   f"{adv:.0f}. Sigues en {tier_name(h)} a {real:.0f} fps; para más fluidez elige "
+                                   f"«Generación → 60»{alt}.")
+            self.mode_note.show()
+        self._rebuild_modes()
 
     def _on_volume(self, v):
         self.vol_label.setText(f"{v} %")
@@ -618,8 +835,11 @@ class GamingPage(QWidget):
 
     def _start_worker(self, hwnd):
         try:
-            self.engine.set_option("smooth", self.settings.get("gaming_smooth", 1))
-            r = self.engine.start(hwnd, "", 2160, True)
+            max_h, smooth = self._capture_cfg()
+            self.engine.set_option("smooth", smooth)
+            self.engine.set_option("framegen", self.settings.get("gaming_framegen", 0))
+            self._run_cfg = (max_h, smooth)
+            r = self.engine.start(hwnd, "", max_h, True)
             err = self.engine.last_error() if r != 0 else ""
         except Exception as e:  # nunca debe tumbar la interfaz
             r, err = -2, str(e)
@@ -673,7 +893,14 @@ class GamingPage(QWidget):
         if prev and s["seconds"] > prev["seconds"]:
             inst = (s["frames"] - prev["frames"]) / (s["seconds"] - prev["seconds"])
             self._fps = inst if self._fps == 0 else self._fps * 0.6 + inst * 0.4
+            shown = (s.get("shown", 0) - prev.get("shown", 0)) / (s["seconds"] - prev["seconds"])
+            self._shown_fps = shown if self._shown_fps == 0 else self._shown_fps * 0.6 + shown * 0.4
         self._last_stats = s
+        self._device = s.get("device", "")
+        if s.get("tiers") and s.get("tiers") != self._tiers_text:
+            self._tiers_text = s["tiers"]
+            self._rebuild_modes()
+        self._learn_probe(s)
         state = s.get("capture_state")
         if state in (3, 4):   # error o desconectada: volver a buscar sola
             self.stats_timer.stop()
@@ -689,9 +916,28 @@ class GamingPage(QWidget):
         if no_signal:
             self.status.setText(f"{s.get('device', '')}  ·  sin señal: enciende la consola")
         else:
-            self.status.setText(f"{s.get('device', '')}  ·  {res}  ·  {self._fps:.0f} fps  ·  {lat:.1f} ms")
+            fps_txt = (f"juego {s.get('game_fps', 0):.0f} → {self._shown_fps:.0f} fps" if s.get("fg_active")
+                       else f"{self._fps:.0f} fps")
+            self.status.setText(f"{s.get('device', '')}  ·  {res}  ·  {fps_txt}  ·  {lat:.1f} ms")
         if self.panel.isVisible():
-            self.live["fps"].setText("—" if no_signal else f"{self._fps:.0f}")
+            # RTX VSR: solo se ofrece en graficas NVIDIA, y se avisa si esta apagada en la NVIDIA App
+            self.scale_tiles[2].setVisible(bool(s.get("vsr_available")) or self.settings.get("gaming_scaling") == 2)
+            self.scale_warn.setVisible(self.settings.get("gaming_scaling") == 2 and s.get("vsr_state") == 2)
+            self._highlight_mode()
+            fg_on = s.get("fg_active")
+            shown_fps = self._shown_fps if fg_on else self._fps
+            self.live["fps"].setText("—" if no_signal else f"{shown_fps:.0f}")
+            game = s.get("game_fps", 0)
+            if not self.settings.get("gaming_framegen"):
+                self.fg_live.setText("")
+            elif no_signal:
+                self.fg_live.setText("Esperando imagen de la consola…")
+            elif fg_on:
+                self.fg_live.setText(f"Juego {game:.0f} fps → pantalla {self._shown_fps:.0f} fps  ·  "
+                                     f"+{s.get('fg_delay_ms', 0):.0f} ms")
+            else:
+                self.fg_live.setText(f"En espera: el juego ya va a {game:.0f} fps, no hace falta generar." if game
+                                     else "Midiendo el juego…")
             self.live["lat"].setText(f"{lat:.1f}")
             self.live["res"].setText(f"{s['height']}p" if s.get("height") else "—")
             L = self.stat_labels
@@ -701,6 +947,8 @@ class GamingPage(QWidget):
             real = s.get("fps_real", 0)
             L["fps"].setText(f"{self._fps:.1f} por segundo" +
                              (f" (la capturadora da {real:.0f})" if real and real < s.get("fps_nominal", 0) * 0.7 else ""))
+            L["game"].setText(f"{s.get('game_fps', 0):.0f} fps reales" +
+                              (f" · se muestran {self._shown_fps:.0f}" if s.get("fg_active") else ""))
             L["latency"].setText(f"{lat:.2f} ms" + (" · sin tearing" if self.settings["gaming_vsync"] else
                                                     " · latencia mínima"))
             L["color"].setText(f"{MATRIX_NAMES.get(s.get('matrix'), '—')} · {RANGE_NAMES.get(s.get('range'), '—')}")

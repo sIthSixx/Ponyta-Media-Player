@@ -6,12 +6,15 @@
 #include <avrt.h>
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
+#include <dwmapi.h>
 #include <dxgi1_6.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #include "pg_fsr_easu.h"   // generados por fxc desde shaders/pg_fsr.hlsl (AMD FSR 1)
 #include "pg_fsr_rcas.h"
+#include "pg_framegen.h"
 
 namespace {
 
@@ -120,6 +123,7 @@ struct D3D {
     int vp_in_w = 0, vp_in_h = 0, vp_in_fmt = -1, vp_out_w = 0, vp_out_h = 0;
     uint64_t vin_seq = 0;
     bool vp_failed = false;
+    bool vp_checked = false;     // ya se comprobo si el driver aplica la superresolucion
     // AMD FSR 1: EASU escala a una textura intermedia del tamano final; RCAS la afila hacia la ventana
     ID3D11PixelShader *ps_easu = nullptr, *ps_rcas = nullptr;
     ID3D11Buffer* fsr_cb = nullptr;
@@ -141,6 +145,7 @@ struct D3D {
         vp_in_w = vp_in_h = vp_out_w = vp_out_h = 0;
         vp_in_fmt = -1;
         vin_seq = 0;
+        vp_checked = false;
     }
 
     void release_source() {
@@ -299,6 +304,66 @@ void upload_vp(D3D& d, const Frame& f) {
     }
     d.ctx->Unmap(d.vin_stage, 0);
     d.ctx->CopyResource(d.vin, d.vin_stage);
+}
+
+// Cuanto tarda la GPU en un VideoProcessorBlt (ms), con la superresolucion pedida o no.
+// Sirve para saber si el driver la aplica de verdad: si esta apagada en la NVIDIA App,
+// pedirla no cuesta nada y el tiempo es el mismo que sin ella.
+// Nitidez (media del gradiente) de un recorte central de lo que saca el procesador de video,
+// pidiendo la superresolucion o no. Si el driver la aplica, la imagen sale bastante mas nitida;
+// si esta apagada en la NVIDIA App, las dos salen iguales. Se hace una sola vez (es barato).
+double vp_sharpness(D3D& d, BOOL enable, const D3D11_VIDEO_PROCESSOR_STREAM& st, RECT dst) {
+    constexpr int kCrop = 256;
+    NvidiaStreamExt ext = {1, 2, (UINT)enable};
+    d.vctx->VideoProcessorSetStreamExtension(d.vp, 0, &kNvidiaPpeInterface, sizeof(ext), &ext);
+    double result = -1;
+    ID3D11Texture2D *tex = nullptr, *stage = nullptr;
+    ID3D11VideoProcessorOutputView* view = nullptr;
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = (UINT)d.out_w;
+    td.Height = (UINT)d.out_h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ov = {};
+    ov.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    if (SUCCEEDED(d.dev->CreateTexture2D(&td, nullptr, &tex)) &&
+        SUCCEEDED(d.vdev->CreateVideoProcessorOutputView(tex, d.vpe, &ov, &view))) {
+        td.Width = td.Height = kCrop;
+        td.BindFlags = 0;
+        td.Usage = D3D11_USAGE_STAGING;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (SUCCEEDED(d.dev->CreateTexture2D(&td, nullptr, &stage)) &&
+            SUCCEEDED(d.vctx->VideoProcessorBlt(d.vp, view, 0, 1, &st))) {
+            LONG cx = (dst.left + dst.right) / 2 - kCrop / 2, cy = (dst.top + dst.bottom) / 2 - kCrop / 2;
+            D3D11_BOX box = {(UINT)std::max<LONG>(cx, 0), (UINT)std::max<LONG>(cy, 0), 0, 0, 0, 1};
+            box.right = box.left + kCrop;
+            box.bottom = box.top + kCrop;
+            if (box.right <= (UINT)d.out_w && box.bottom <= (UINT)d.out_h) {
+                d.ctx->CopySubresourceRegion(stage, 0, 0, 0, 0, tex, 0, &box);
+                D3D11_MAPPED_SUBRESOURCE m;
+                if (SUCCEEDED(d.ctx->Map(stage, 0, D3D11_MAP_READ, 0, &m))) {
+                    double sum = 0;
+                    for (int y = 0; y < kCrop - 1; ++y) {
+                        auto row = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
+                        auto next = row + m.RowPitch;
+                        for (int x = 0; x < kCrop - 1; ++x) {
+                            int g = row[x * 4 + 1], gx = row[(x + 1) * 4 + 1], gy = next[x * 4 + 1];
+                            sum += std::abs(g - gx) + std::abs(g - gy);
+                        }
+                    }
+                    d.ctx->Unmap(stage, 0);
+                    result = sum / ((kCrop - 1) * (kCrop - 1) * 2.0);
+                }
+            }
+        }
+    }
+    safe_release(view); safe_release(stage); safe_release(tex);
+    ext.enable = 1;
+    d.vctx->VideoProcessorSetStreamExtension(d.vp, 0, &kNvidiaPpeInterface, sizeof(ext), &ext);
+    return result;
 }
 
 // Diagnostico: PG_DUMP_FRAME=ruta.bmp guarda lo que se ve en la ventana tras ~2 s
@@ -501,20 +566,50 @@ void Renderer::run() {
         stats_.out_width = d.out_w;
         stats_.out_height = d.out_h;
 
+        // Generacion de fotogramas (solo reserva memoria cuando se activa y llega senal)
+        FrameGen fg;
+        const bool fg_ok = fg.init(d.dev, d.vs, d.linear);
+        if (!fg_ok) pg_log("render: la generacion de fotogramas no esta disponible en esta grafica");
+        auto read_refresh = [&]() {
+            DWM_TIMING_INFO ti = {};
+            ti.cbSize = sizeof(ti);
+            double hz = 60.0;
+            if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &ti)) && ti.rateRefresh.uiDenominator)
+                hz = (double)ti.rateRefresh.uiNumerator / ti.rateRefresh.uiDenominator;
+            stats_.refresh_hz = hz;
+        };
+        read_refresh();
+        auto ms_to_ticks = [](double ms) { return (int64_t)(ms / qpc_ms(1)); };
+        double interval_ms = 0;          // separacion media entre fotogramas reales del juego
+        int64_t last_unique = 0, last_unique_raw = 0;
+        bool fg_was_on = false;
+
         Frame frame;
         uint64_t last_seq = 0;
         std::string scaler_shown;
         char dump_path[MAX_PATH] = {};
         bool dump_pending = GetEnvironmentVariableA("PG_DUMP_FRAME", dump_path, MAX_PATH) > 0;
+        int64_t vsr_check_at = 0;
         bool have_frame = false;
         double avg = 0;
         HANDLE waits[2] = {box_->event(), wake_};
         bool redraw = true;
 
         while (!stop_) {
-            DWORD r = WaitForMultipleObjects(2, waits, FALSE, 250);
+            const int fg_mode = fg_ok ? opts_->framegen.load() : 0;
+            if (fg_mode) {
+                // Con generacion de fotogramas manda la pantalla: se dibuja uno en cada refresco
+                WaitForSingleObjectEx(d.waitable, 100, TRUE);
+                fg_was_on = true;
+            } else {
+                WaitForMultipleObjects(2, waits, FALSE, 250);
+                if (fg_was_on) {   // al apagarla se libera su memoria
+                    fg_was_on = false;
+                    fg.reset();
+                    stats_.fg_active = false;
+                }
+            }
             if (stop_) break;
-            (void)r;
             // Cambio de tamano de la ventana
             int rw = req_w_.load(), rh = req_h_.load();
             if (rw != d.out_w || rh != d.out_h) {
@@ -529,19 +624,20 @@ void Renderer::run() {
                 make_back_rtv();
                 stats_.out_width = d.out_w;
                 stats_.out_height = d.out_h;
+                read_refresh();
                 redraw = true;
             }
-            if (box_->published() == last_seq && !redraw) continue;
+            if (!fg_mode && box_->published() == last_seq && !redraw) continue;
 
             // Primero se espera a que la pantalla admita otro fotograma y SOLO DESPUES se coge
             // el mas nuevo: si durante la espera llega otro, se muestra ese (un fotograma menos de retraso).
-            WaitForSingleObjectEx(d.waitable, 100, TRUE);
+            if (!fg_mode) WaitForSingleObjectEx(d.waitable, 100, TRUE);
             bool fresh = box_->take(frame, last_seq);
             if (fresh) {
                 last_seq = frame.seq;
                 have_frame = true;
             }
-            if (!fresh && !redraw) continue;
+            if (!fresh && !redraw && !fg_mode) continue;
 
             if (have_frame && fresh) {
                 // (Re)crear texturas si cambia el formato o el tamano de la senal
@@ -608,8 +704,53 @@ void Renderer::run() {
                 d.ctx->PSSetShaderResources(0, 2, none);
             }
 
+            // Fotogramas reales del juego: las repeticiones de la consola (juego a 30 en senal de 60) no cuentan
+            if (fresh && have_frame && !frame.repeat) {
+                int64_t ts = frame.arrival;
+                if (last_unique_raw) {
+                    double dt = qpc_ms(frame.arrival - last_unique_raw);
+                    if (dt > 150) {   // pausa o carga: no se mezcla a traves del corte
+                        fg.reset();
+                        interval_ms = 0;
+                    } else {
+                        interval_ms = interval_ms == 0 ? dt : interval_ms * 0.9 + dt * 0.1;
+                        // Suaviza el temblor de llegada por USB: se acerca al ritmo esperado
+                        int64_t pred = last_unique + ms_to_ticks(interval_ms);
+                        double jitter = qpc_ms(frame.arrival - pred);
+                        if (std::abs(jitter) < interval_ms * 0.5) ts = pred + ms_to_ticks(jitter * 0.3);
+                    }
+                }
+                last_unique_raw = frame.arrival;
+                last_unique = ts;
+                stats_.game_fps = interval_ms > 0 ? 1000.0 / interval_ms : 0.0;
+                if (fg_mode && d.rgb) fg.push(d.ctx, d.rgb, d.src_w, d.src_h, ts);
+            }
+            // Generacion de fotogramas: solo si el juego va mas lento que la pantalla
+            const double refresh_ms = 1000.0 / std::max(1.0, stats_.refresh_hz.load());
+            const double target_ms = fg_mode == 1 ? std::max(refresh_ms, 1000.0 / 60.0) : refresh_ms;
+            bool fg_active = fg_mode && interval_ms > target_ms * 1.15 && fg.frames() == 2;
+            ID3D11ShaderResourceView* src_srv = d.rgb_srv;
+            int64_t t_shown = frame.arrival;
+            if (fg_active) {
+                // Se muestra el instante de hace medio fotograma del juego: asi siempre hay un
+                // fotograma real "despues" con el que interpolar (es el retraso que anade)
+                double delay = interval_ms * 0.5 + 3.0;
+                int64_t t_out = qpc_now() - ms_to_ticks(delay);
+                if (fg.render(d.ctx, t_out, nullptr)) {
+                    src_srv = fg.output();
+                    t_shown = t_out;
+                    stats_.fg_delay_ms = delay;
+                } else {
+                    fg_active = false;
+                }
+            }
+            if (!fg_active) stats_.fg_delay_ms = 0;
+            stats_.fg_active = fg_active;
+
             // Pasada 2: a la ventana, centrado y sin deformar
             int scaling = opts_->scaling.load();
+            const bool vsr_blocked = fg_active && scaling == 2;   // VSR lee el fotograma original, no el generado
+            if (vsr_blocked) scaling = 3;
             bool use_vsr = false;
             std::string scaler = scaling == 0 ? "Píxel exacto" : "Suave (bilineal)";
             bool use_fsr = false;
@@ -626,7 +767,9 @@ void Renderer::run() {
                     d.release_vp();
                     pg_log("render: RTX VSR desactivado: %s", why.c_str());
                 } else use_vsr = true;
-                scaler = use_vsr ? "RTX Video Super Resolution" : "Suave (RTX VSR " + why + ")";
+                scaler = !use_vsr ? "Suave (RTX VSR " + why + ")"
+                         : stats_.vsr_state == 2 ? "RTX VSR apagado en la NVIDIA App (escalado normal)"
+                                                 : "RTX Video Super Resolution";
             }
             if (scaling == 3 && have_frame) {
                 if (!d.ps_easu || !d.ps_rcas || !d.fsr_cb) scaler = "Suave (AMD FSR no disponible)";
@@ -637,7 +780,8 @@ void Renderer::run() {
                 }
             }
             if (!use_fsr && d.fsr_tex) d.release_fsr_target();   // no ocupar memoria si no se usa
-            if (!use_vsr && d.vp) d.release_vp();
+            if (!use_vsr && d.vp) { d.release_vp(); stats_.vsr_state = 0; }
+            if (vsr_blocked) scaler += " (RTX VSR no se combina con la generación de fotogramas)";
             if (scaler != scaler_shown) {
                 scaler_shown = scaler;
                 std::lock_guard<std::mutex> lock(stats_.text_mutex);
@@ -663,6 +807,18 @@ void Renderer::run() {
                 D3D11_VIDEO_PROCESSOR_STREAM st = {};
                 st.Enable = TRUE;
                 st.pInputSurface = d.vin_view;
+                if (!d.vp_checked && qpc_ms(qpc_now() - vsr_check_at) > 1000) {
+                    vsr_check_at = qpc_now();
+                    double off = vp_sharpness(d, FALSE, st, dst_rc), on = vp_sharpness(d, TRUE, st, dst_rc);
+                    // Pantallas casi lisas (negro, menus vacios) no sirven para saberlo: se reintenta luego
+                    if (off > 1.0 && on > 0) {
+                        d.vp_checked = true;
+                        int state = on > off * 1.12 ? 1 : 2;
+                        stats_.vsr_state = state;
+                        pg_log("render: RTX VSR %s (nitidez %.2f con ella, %.2f sin ella)",
+                               state == 1 ? "activo" : "APAGADO en la NVIDIA App", on, off);
+                    }
+                }
                 if (FAILED(d.vctx->VideoProcessorBlt(d.vp, d.vout_view, 0, 1, &st))) {
                     d.vp_failed = true;
                     d.release_vp();
@@ -673,7 +829,7 @@ void Renderer::run() {
             float black[4] = {0, 0, 0, 1};
             d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
             if (!use_vsr) d.ctx->ClearRenderTargetView(d.back_rtv, black);
-            if (use_fsr && d.rgb_srv) {
+            if (use_fsr && src_srv) {
                 int fw = (int)(vw + 0.5f), fh = (int)(vh + 0.5f);
                 int ox = (int)((d.out_w - fw) / 2), oy = (int)((d.out_h - fh) / 2);
                 if (fw != d.fsr_w || fh != d.fsr_h) {   // textura intermedia: solo se recrea al cambiar de tamano
@@ -710,7 +866,7 @@ void Renderer::run() {
                     d.ctx->RSSetViewports(1, &ve);
                     d.ctx->VSSetShader(d.vs, nullptr, 0);
                     d.ctx->PSSetShader(d.ps_easu, nullptr, 0);
-                    d.ctx->PSSetShaderResources(0, 1, &d.rgb_srv);
+                    d.ctx->PSSetShaderResources(0, 1, &src_srv);
                     d.ctx->PSSetSamplers(0, 1, &d.linear);
                     d.ctx->PSSetConstantBuffers(0, 1, &d.fsr_cb);
                     d.ctx->Draw(3, 0);
@@ -728,12 +884,12 @@ void Renderer::run() {
                     use_fsr = false;
                 }
             }
-            if (!use_vsr && !use_fsr && have_frame && d.rgb_srv) {
+            if (!use_vsr && !use_fsr && have_frame && src_srv) {
                 D3D11_VIEWPORT vp = {(d.out_w - vw) * 0.5f, (d.out_h - vh) * 0.5f, vw, vh, 0, 1};
                 d.ctx->RSSetViewports(1, &vp);
                 d.ctx->VSSetShader(d.vs, nullptr, 0);
                 d.ctx->PSSetShader(d.ps_copy, nullptr, 0);
-                d.ctx->PSSetShaderResources(0, 1, &d.rgb_srv);
+                d.ctx->PSSetShaderResources(0, 1, &src_srv);
                 ID3D11SamplerState* smp_used = scaling == 0 ? d.point : d.linear;
                 d.ctx->PSSetSamplers(0, 1, &smp_used);
                 d.ctx->Draw(3, 0);
@@ -743,14 +899,14 @@ void Renderer::run() {
             if (dump_pending && stats_.presented >= 120) {   // antes de Present: luego el back buffer se descarta
                 dump_pending = false;
                 dump_backbuffer(d, dump_path);
-                if ((use_vsr || use_fsr) && d.rgb_srv) {   // el mismo fotograma con el escalado normal, para comparar
+                if ((use_vsr || use_fsr) && src_srv) {   // el mismo fotograma con el escalado normal, para comparar
                     d.ctx->OMSetRenderTargets(1, &d.back_rtv, nullptr);
                     d.ctx->ClearRenderTargetView(d.back_rtv, black);
                     D3D11_VIEWPORT vp = {(d.out_w - vw) * 0.5f, (d.out_h - vh) * 0.5f, vw, vh, 0, 1};
                     d.ctx->RSSetViewports(1, &vp);
                     d.ctx->VSSetShader(d.vs, nullptr, 0);
                     d.ctx->PSSetShader(d.ps_copy, nullptr, 0);
-                    d.ctx->PSSetShaderResources(0, 1, &d.rgb_srv);
+                    d.ctx->PSSetShaderResources(0, 1, &src_srv);
                     d.ctx->PSSetSamplers(0, 1, &d.linear);
                     d.ctx->Draw(3, 0);
                     ID3D11ShaderResourceView* none = nullptr;
@@ -760,13 +916,26 @@ void Renderer::run() {
             }
             bool vsync = opts_->vsync.load() != 0;
             UINT flags = (!vsync && stats_.tearing_supported) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-            hr = d.swap->Present(vsync ? 1 : 0, flags);
+            UINT sync = vsync ? 1 : 0;
+            if (fg_mode) {   // ritmo fijo de la pantalla; "fijar a 60" en pantallas de 120/144 Hz salta refrescos
+                flags = 0;
+                double hz = stats_.refresh_hz.load();
+                sync = (fg_mode == 1 && hz > 90) ? (UINT)std::max(1L, std::lround(hz / 60.0)) : 1;
+            }
+            hr = d.swap->Present(sync, flags);
             if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
                 fail("La tarjeta gráfica se reinició; vuelve a abrir el Gaming Mode");
                 break;
             }
             redraw = false;
-            if (fresh) {
+            ++stats_.shown;
+            if (fg_active) {   // retraso real de lo que se ve: el instante mostrado frente a ahora
+                double lat = qpc_ms(qpc_now() - t_shown);
+                avg = avg * 0.95 + lat * 0.05;
+                stats_.last_latency_ms = lat;
+                stats_.avg_latency_ms = avg;
+                if (fresh) ++stats_.presented;
+            } else if (fresh) {
                 double lat = qpc_ms(qpc_now() - frame.arrival);
                 avg = stats_.presented == 0 ? lat : avg * 0.95 + lat * 0.05;
                 stats_.last_latency_ms = lat;

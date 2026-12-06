@@ -2,7 +2,40 @@
 // Kimera Studio - Licencia GPL-3.0
 #include "pg_internal.h"
 
-std::atomic<bool> g_prefer_smooth{true};
+#include <cstdio>
+
+std::atomic<bool> g_prefer_smooth{false};   // la interfaz nunca baja de resolucion sola
+
+namespace {
+// Detecta fotogramas repetidos comparando una rejilla de puntos de luma (1 de cada 8x8: ~0,03 ms).
+// Las consolas mandan siempre 60 Hz; si el juego va a 30 o 40, muchos fotogramas son copias.
+// La compresion MJPEG de la capturadora mete algo de ruido, por eso hay un umbral y no "igual exacto".
+class RepeatDetector {
+public:
+    float feed(const uint8_t* y0, int width, int height, int pitch, int step_bytes) {
+        const int sx = 8, sy = 8;
+        size_t n = (size_t)(width / sx) * (height / sy);
+        if (prev_.size() != n) { prev_.assign(n, 0); first_ = true; }
+        uint64_t sum = 0;
+        size_t i = 0;
+        for (int y = sy / 2; y + sy / 2 <= height && i < n; y += sy) {
+            const uint8_t* row = y0 + (size_t)y * pitch;
+            for (int x = sx / 2; x + sx / 2 <= width && i < n; x += sx, ++i) {
+                uint8_t v = row[(size_t)x * step_bytes];
+                sum += (uint64_t)std::abs((int)v - (int)prev_[i]);
+                prev_[i] = v;
+            }
+        }
+        bool first = first_;
+        first_ = false;
+        return first ? 255.f : (float)sum / (float)std::max<size_t>(i, 1);
+    }
+private:
+    std::vector<uint8_t> prev_;
+    bool first_ = true;
+};
+constexpr float kRepeatThreshold = 0.2f;   // las repeticiones salen practicamente identicas (medido: 0,00)
+}  // namespace
 
 #include <avrt.h>
 #include <timeapi.h>
@@ -85,10 +118,12 @@ bool Capture::start(const std::wstring& symlink, const std::wstring& name, int m
     box_ = box;
     stop_ = false;
     stats_.frames = 0;
+    stats_.unique = 0;
     stats_.state = 1;
     {
         std::lock_guard<std::mutex> lock(stats_.text_mutex);
         stats_.error.clear();
+        stats_.probe.clear();
         stats_.device = to_utf8(name);
     }
     if (symlink == L"test:pattern") thread_ = std::thread(&Capture::run_pattern, this);
@@ -151,6 +186,12 @@ void Capture::run_device() {
     IMFMediaSource* source = nullptr;
     IMFSourceReader* reader = nullptr;
     RangeDetector detector;
+    RepeatDetector repeats;
+    FILE* diff_log = nullptr;   // diagnostico: PG_DIFF_LOG=ruta guarda la diferencia de cada fotograma
+    {
+        char path[MAX_PATH] = {};
+        if (GetEnvironmentVariableA("PG_DIFF_LOG", path, MAX_PATH)) fopen_s(&diff_log, path, "w");
+    }
     VideoMode mode;
     std::string err;
     const DWORD stream = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM;
@@ -172,6 +213,11 @@ void Capture::run_device() {
         if (FAILED(MFCreateSourceReaderFromMediaSource(source, attr, &reader))) {
             set_error(stats_, 3, "No se pudo preparar la lectura de la capturadora");
             break;
+        }
+        {
+            std::string tiers = advertised_tiers(reader);
+            std::lock_guard<std::mutex> lock(stats_.text_mutex);
+            stats_.tiers = tiers;
         }
         if (!pick_capture_mode(reader, max_height_, mode, err)) {
             set_error(stats_, 3, err);
@@ -293,6 +339,10 @@ void Capture::run_device() {
                     f.range = detector.decided != NR_UNKNOWN ? detector.decided : tagged_range;
                     f.matrix = tagged_matrix;
                     f.arrival = arrival;
+                    f.diff = repeats.feed(f.data.data(), width, height, f.pitch, format == PF_YUY2 ? 2 : 1);
+                    f.repeat = f.diff < kRepeatThreshold;
+                    if (!f.repeat) ++stats_.unique;
+                    if (diff_log) fprintf(diff_log, "%.3f %.2f\n", qpc_ms(arrival), f.diff);
                     box_->commit();
                     ++stats_.frames;
                     // Comprobacion de fluidez: 1 s de calentamiento y 2 s de medida
@@ -303,6 +353,12 @@ void Capture::run_device() {
                         double real = (double)(stats_.frames - n0) / el;
                         stats_.fps_real = real;
                         phase = 3;  // solo se mide una vez
+                        {
+                            char pr[64];
+                            snprintf(pr, sizeof(pr), "%d:%.0f:%.1f", height, mode.fps, real);
+                            std::lock_guard<std::mutex> lock(stats_.text_mutex);
+                            stats_.probe = pr;
+                        }
                         if (g_prefer_smooth && mode.fps >= 50 && real < mode.fps * 0.7 && height > 480) {
                             pg_log("captura: %dx%d da %.1f fps de %.0f anunciados; bajando resolucion para ir a 60",
                                    width, height, real, mode.fps);
@@ -321,6 +377,7 @@ void Capture::run_device() {
         }
     } while (false);
 
+    if (diff_log) { fclose(diff_log); diff_log = nullptr; }
     safe_release(reader);
     if (source) source->Shutdown();
     safe_release(source);

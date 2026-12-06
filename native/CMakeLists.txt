@@ -30,6 +30,18 @@ foreach(entry easu rcas)
     list(APPEND PG_FSR_HEADERS "${PG_GEN}/pg_fsr_${entry}.h")
 endforeach()
 
+# Generacion de fotogramas (flujo optico propio), tambien precompilada
+set(PG_FG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/pg_fg.hlsl")
+foreach(entry luma down flow smooth interp)
+    add_custom_command(
+        OUTPUT "${PG_GEN}/pg_fg_${entry}.h"
+        COMMAND "${PG_FXC}" /nologo /T ps_5_0 /E ps_${entry} /O3 /Qstrip_reflect /Qstrip_debug
+                /Vn g_fg_${entry} /Fh "${PG_GEN}/pg_fg_${entry}.h" "${PG_FG_SRC}"
+        DEPENDS "${PG_FG_SRC}"
+        COMMENT "Compilando generacion de fotogramas (${entry})")
+    list(APPEND PG_FSR_HEADERS "${PG_GEN}/pg_fg_${entry}.h")
+endforeach()
+
 add_library(ponyta_gaming SHARED
     src/pg_api.cpp
     src/pg_devices.cpp
@@ -37,12 +49,13 @@ add_library(ponyta_gaming SHARED
     src/pg_render.cpp
     src/pg_audio.cpp
     src/pg_shaders.cpp
+    src/pg_framegen.cpp
     ${PG_FSR_HEADERS})
 target_include_directories(ponyta_gaming PRIVATE "${PG_GEN}")
 target_compile_definitions(ponyta_gaming PRIVATE PG_BUILD UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(ponyta_gaming PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(ponyta_gaming PRIVATE
-    d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 oleaut32 cfgmgr32 avrt winmm)
+    d3d11 dxgi d3dcompiler mfplat mf mfreadwrite mfuuid ole32 oleaut32 cfgmgr32 avrt winmm dwmapi)
 
 add_executable(pg_selftest src/pg_selftest.cpp)
 target_compile_definitions(pg_selftest PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
