@@ -63,8 +63,8 @@ Created by **César Neftalí Ureña** — © 2026, free software under GPL v3. L
 
 [**Releases**](../../releases) offers two options:
 
-- **Installer**: `Ponyta_Media_Player_v1.0_Installer.exe`. Run it and it creates the shortcut.
-- **Portable**: `Ponyta_Media_Player_v1.0_Portable.zip`. Extract it and open `PPMP v1.exe`, nothing to install.
+- **Installer**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Run it and it creates the shortcut.
+- **Portable**: `Ponyta_Media_Player_vX.Y_Portable.zip`. Extract it and open the folder's `.exe` (`Ponyta Media Player.exe`; in v1.0 it is called `PPMP v1.exe`), nothing to install.
 
 Your playlists, favourites, bookmarks and history are saved in `%LOCALAPPDATA%\QuimeraStudio\PonytaMediaPlayer`.
 
@@ -86,7 +86,18 @@ pip install pyinstaller
 .\build.ps1
 ```
 
-The result is in `dist\Ponyta Media Player\`.
+The result is in `dist\Ponyta Media Player\`. For the installer, with [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=1.1 installer.iss`.
+
+### Automatic build on GitHub
+
+Pushing a version tag makes GitHub Actions build the app, create the installer and the portable zip, and publish them to Releases:
+
+```powershell
+git tag v1.1
+git push origin v1.1
+```
+
+**Actions → Compilar y publicar → Run workflow** runs a test build: the files are kept as a downloadable artifact for 3 days, nothing is published.
 
 ## Version history
 

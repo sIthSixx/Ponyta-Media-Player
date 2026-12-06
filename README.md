@@ -61,8 +61,8 @@ Creado por **César Neftalí Ureña** — © 2026, software libre bajo GPL v3. S
 
 En [**Releases**](../../releases) hay dos opciones:
 
-- **Instalador**: `Ponyta_Media_Player_v1.0_Installer.exe`. Lo ejecutas y crea el acceso directo.
-- **Portable**: `Ponyta_Media_Player_v1.0_Portable.zip`. Descomprímelo y abre `PPMP v1.exe`, sin instalar nada.
+- **Instalador**: `Ponyta_Media_Player_vX.Y_Installer.exe`. Lo ejecutas y crea el acceso directo.
+- **Portable**: `Ponyta_Media_Player_vX.Y_Portable.zip`. Descomprímelo y abre el `.exe` de la carpeta (`Ponyta Media Player.exe`; en la v1.0 se llama `PPMP v1.exe`), sin instalar nada.
 
 Tus listas, favoritos, marcadores e historial se guardan en `%LOCALAPPDATA%\QuimeraStudio\PonytaMediaPlayer`.
 
@@ -84,7 +84,18 @@ pip install pyinstaller
 .\build.ps1
 ```
 
-El resultado queda en `dist\Ponyta Media Player\`.
+El resultado queda en `dist\Ponyta Media Player\`. Para el instalador, con [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=1.1 installer.iss`.
+
+### Compilación automática en GitHub
+
+Al subir una etiqueta de versión, GitHub Actions compila el programa, crea el instalador y el zip portable y los publica en Releases:
+
+```powershell
+git tag v1.1
+git push origin v1.1
+```
+
+Desde **Actions → Compilar y publicar → Run workflow** se puede compilar de prueba: los archivos quedan como artefacto descargable 3 días, sin publicar nada.
 
 ## Historial de versiones
 

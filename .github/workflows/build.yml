@@ -1,0 +1,73 @@
+# Compila Ponyta Media Player en Windows y lo publica en Releases.
+#
+# - Al subir una etiqueta vX.Y (git tag v1.1 && git push origin v1.1) compila y adjunta
+#   el instalador y el zip portable al Release de esa etiqueta (lo crea si no existe).
+# - "Run workflow" en la pestana Actions compila para probar y deja los archivos
+#   como artefacto descargable durante 3 dias, sin publicar nada.
+name: Compilar y publicar
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Compilar
+        run: ./build.ps1
+
+      - name: Instalador y zip portable
+        id: pack
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "test-$($env:GITHUB_SHA.Substring(0,7))" }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$ver" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup fallo' }
+          $zip = "Ponyta_Media_Player_v${ver}_Portable.zip"
+          Compress-Archive -Path 'dist/Ponyta Media Player' -DestinationPath $zip
+          Move-Item "Output/Ponyta_Media_Player_v${ver}_Installer.exe" .
+          "installer=Ponyta_Media_Player_v${ver}_Installer.exe" >> $env:GITHUB_OUTPUT
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          Get-ChildItem Ponyta_Media_Player_v* | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+
+      - name: Guardar como artefacto (prueba)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ponyta-test-build
+          path: Ponyta_Media_Player_v*
+          retention-days: 3
+
+      - name: Publicar en Releases
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Ponyta Media Player $($tag.TrimStart('v'))" --generate-notes
+          }
+          gh release upload $tag "${{ steps.pack.outputs.installer }}" "${{ steps.pack.outputs.zip }}" --clobber

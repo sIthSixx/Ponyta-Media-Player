@@ -11,5 +11,6 @@ pyinstaller --clean --noconfirm --onedir --windowed `
     --icon "ppp.ico" `
     --add-data "ppp.ico;." `
     ponyta_media_player.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller fallo (codigo $LASTEXITCODE)" }
 
 Write-Host "`nListo: dist\Ponyta Media Player\ (distribuye la carpeta completa)."
