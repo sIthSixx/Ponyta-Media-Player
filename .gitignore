@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.idea/
+
+# PyInstaller / Inno Setup
+build/
+dist/
+Output/
+*.spec
+*.exe
+*.zip
+
+# Datos de uso del reproductor (contienen rutas personales: nunca subirlos)
+ponyta*.json
+ponyta.log
+settings.json
+Screenshots/
+
+# Sistema
+Thumbs.db
+desktop.ini
